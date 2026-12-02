@@ -494,9 +494,6 @@ Whenever [`VERSION`](VERSION) is modified:
 ## 👤 Author & Maintainer
 
 - **Creator & Lead Maintainer:** **EG1 (Gautam Jangid)**
-- **Official Portal:** [https://eg1.in](https://eg1.in)
-- **GitHub Organization:** [@EG1DOTIN](https://github.com/EG1DOTIN)
-- **Project Repository:** [https://github.com/EG1DOTIN/ulwai](https://github.com/EG1DOTIN/ulwai)
 
 ---
 

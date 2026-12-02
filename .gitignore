@@ -1,6 +1,7 @@
 # Core ignored directories & files per instructions
 .agent/
 .trash-dir/
+gitignore/
 build/
 build-*/
 packaging/dist/
@@ -30,3 +31,4 @@ compile_commands.json
 .DS_Store
 .vscode/
 .idea/
+
