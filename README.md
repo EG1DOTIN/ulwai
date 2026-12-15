@@ -11,6 +11,10 @@
 
 **ULWAI** (`ulw-ai-agent`) is a high-performance, native C++20 desktop and terminal AI assistant. It combines an intuitive desktop chat experience with a fast, powerful terminal interface, featuring zero heavy runtimes (no Electron, no webview bloat, no Node.js, no Python overhead) and sub-second startup times.
 
+![ULWAI AI Agent Desktop GUI Showcase — Native C++20 Qt6 interface using 71 MB RAM](docs/images/ulwai-showcase.png)
+
+*ULWAI Desktop GUI running natively in Qt6 — multi-engine & model switching, live history search, Chat / Code (`-c`) / Shell Agent (`-s`) modes, and only **71 MB RAM** used.*
+
 ---
 
 ## ⚡ Key Highlights
