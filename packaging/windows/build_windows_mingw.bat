@@ -15,7 +15,7 @@ set "DIST_DIR=%ROOT_DIR%\packaging\dist"
 if exist "%ROOT_DIR%\VERSION" (
     set /p VERSION=<"%ROOT_DIR%\VERSION"
 ) else (
-    set "VERSION=2.0.0"
+    set "VERSION=2.1.0"
 )
 
 echo =================================================================

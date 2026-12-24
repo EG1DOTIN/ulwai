@@ -11,11 +11,11 @@ packaging/
 ├── README.md                          # Master packaging guide (this file)
 │
 ├── dist/                              # Output directory for all compiled portable packages
-│   ├── ULWAI-v2.0.0-x86_64.AppImage   # Linux AppImage (runs on all Linux distros)
-│   ├── ulwai-v2.0.0-linux-x86_64-...  # Linux Portable Tarball
-│   ├── ulwai-v2.0.0-windows-x64-...   # Windows Portable ZIP (MinGW-w64)
-│   ├── ULWAI-v2.0.0-macos.dmg         # macOS Drag-and-Drop Disk Image
-│   ├── ulwai-v2.0.0-macos-portable... # macOS Portable Tarball (App + CLI)
+│   ├── ULWAI-v2.1.0-x86_64.AppImage   # Linux AppImage (runs on all Linux distros)
+│   ├── ulwai-v2.1.0-linux-x86_64-...  # Linux Portable Tarball
+│   ├── ulwai-v2.1.0-windows-x64-...   # Windows Portable ZIP (MinGW-w64)
+│   ├── ULWAI-v2.1.0-macos.dmg         # macOS Drag-and-Drop Disk Image
+│   ├── ulwai-v2.1.0-macos-portable... # macOS Portable Tarball (App + CLI)
 │   └── SHA256SUMS.txt                 # Cryptographic verification hashes
 │
 ├── linux/                             # Linux Portable Setup (AppImage & Tarball)

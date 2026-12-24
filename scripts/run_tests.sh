@@ -10,7 +10,7 @@ if [ ! -d "${BUILD_DIR}" ]; then
     "${SCRIPT_DIR}/build.sh"
 fi
 
-VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.0.0")
+VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.1.0")
 
 echo "=================================================="
 echo " Running ULWAI AI Assistant v${VERSION} Test Suite"

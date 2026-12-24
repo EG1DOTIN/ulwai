@@ -30,7 +30,7 @@ def main():
     build_dir = project_root / "build"
 
     version_file = project_root / "VERSION"
-    version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "2.0.0"
+    version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "2.1.0"
 
     print("==================================================")
     print(f" ULWAI AI Assistant v{version} - Native C++20 Build System")

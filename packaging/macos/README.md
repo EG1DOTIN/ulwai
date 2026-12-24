@@ -8,10 +8,10 @@ This directory contains the automation, scripts, and documentation for building 
 
 Running the packaging tool produces two distributions in `packaging/dist/`:
 
-1. **`ULWAI-v2.0.0-macos.dmg` (Disk Image Installer)**
+1. **`ULWAI-v2.1.0-macos.dmg` (Disk Image Installer)**
    - The standard Apple disk image.
    - Users double-click the `.dmg` and drag `ULWAI.app` into their `/Applications` folder, or run it directly.
-2. **`ulwai-v2.0.0-macos-portable.tar.gz` (Portable Bundle with CLI)**
+2. **`ulwai-v2.1.0-macos-portable.tar.gz` (Portable Bundle with CLI)**
    - Contains both the `ULWAI.app` Desktop GUI bundle and the standalone `ulwai-cli` Mach-O binary for pure terminal usage.
 
 ---

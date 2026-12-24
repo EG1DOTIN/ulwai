@@ -15,7 +15,7 @@ APPDIR="${ROOT_DIR}/build/AppDir"
 if [ -f "${ROOT_DIR}/VERSION" ]; then
     VERSION=$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")
 else
-    VERSION="2.0.0"
+    VERSION="2.1.0"
 fi
 
 echo "================================================================="

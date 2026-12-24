@@ -7,7 +7,7 @@
 !include "FileFunc.nsh"
 
 !ifndef ULWAI_VERSION
-!define ULWAI_VERSION "2.0.0"
+!define ULWAI_VERSION "2.1.0"
 !endif
 
 ; General Configuration

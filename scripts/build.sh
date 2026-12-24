@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 
 BUILD_TYPE="${1:-Release}"
-VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.0.0")
+VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.1.0")
 
 echo "=================================================="
 echo " Building ULWAI AI Assistant v${VERSION} (${BUILD_TYPE})"

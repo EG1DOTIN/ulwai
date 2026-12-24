@@ -96,7 +96,7 @@ jobs:
           if [ -f "VERSION" ]; then
             VERSION=$(tr -d '[:space:]' < VERSION)
           else
-            VERSION="2.0.0"
+            VERSION="2.1.0"
           fi
 
           DIST_NAME="ulwai-v${VERSION}-windows-x64-portable"

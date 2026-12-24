@@ -50,7 +50,7 @@ cp "${ROOT_DIR}/README.md" "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/"
 if [ -f "${ROOT_DIR}/VERSION" ]; then
     VERSION=$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")
 else
-    VERSION="2.0.0"
+    VERSION="2.1.0"
 fi
 
 ZIP_FILE="${DIST_DIR}/ulwai-v${VERSION}-windows-cli-portable.zip"

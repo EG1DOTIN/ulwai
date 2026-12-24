@@ -18,10 +18,10 @@ Unlike Microsoft Visual Studio (MSVC), which is proprietary, requires multi-giga
 
 Running the packaging tools produces:
 
-1. **`ulwai-v2.0.0-windows-x64-portable.zip`**
+1. **`ulwai-v2.1.0-windows-x64-portable.zip`**
    - Self-contained directory containing `ulw-ai-assistant.exe`, `ulwai-cli.exe`, and all runtime dependencies (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `platforms/qwindows.dll`, `libcurl.dll`).
    - The user extracts the `.zip` anywhere (Desktop, USB drive, Program Files) and double-clicks `ulw-ai-assistant.exe` to run.
-2. **`ULWAI-v2.0.0-windows-setup.exe` (NSIS Installer)**
+2. **`ULWAI-v2.1.0-windows-setup.exe` (NSIS Installer)**
    - Professional one-click installer.
    - Installs to user directory (`%LOCALAPPDATA%\Programs\ULWAI`) without requiring administrative permissions.
    - Creates Start Menu shortcuts, Desktop icon, and a clean uninstaller in Windows "Installed Apps".
