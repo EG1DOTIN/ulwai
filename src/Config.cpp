@@ -99,7 +99,12 @@ bool Config::load(const std::filesystem::path& path) {
         file >> j;
 
         if (j.contains("app_name") && j["app_name"].is_string()) {
-            app_name = j["app_name"].get<std::string>();
+            std::string loadedName = j["app_name"].get<std::string>();
+            if (loadedName == "ulw-ai-agent") {
+                app_name = "ulw-ai-assistant";
+            } else {
+                app_name = std::move(loadedName);
+            }
         }
         if (j.contains("default_engine") && j["default_engine"].is_string())
             default_engine = j["default_engine"].get<std::string>();

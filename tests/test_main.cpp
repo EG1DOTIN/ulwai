@@ -524,6 +524,26 @@ void testConfigEdgeCases() {
     CHECK(loaded.resolveEndpoint("duckduckgo") == "https://api.duckduckgo.com/");
     CHECK(loaded.resolveEndpoint("unknown") == "");
 
+    // Legacy app_name migration test ("ulw-ai-agent" -> "ulw-ai-assistant")
+    std::filesystem::path legacyPath = tempDir / "legacy_config.json";
+    {
+        std::ofstream legacyFile(legacyPath);
+        legacyFile << R"({"app_name": "ulw-ai-agent", "default_engine": "pollinations"})";
+    }
+    ulwai::Config migratedCfg;
+    CHECK(migratedCfg.load(legacyPath));
+    CHECK(migratedCfg.app_name == "ulw-ai-assistant");
+
+    // Custom app_name must still be preserved
+    std::filesystem::path customPath = tempDir / "custom_config.json";
+    {
+        std::ofstream customFile(customPath);
+        customFile << R"({"app_name": "my-custom-assistant"})";
+    }
+    ulwai::Config customCfg;
+    CHECK(customCfg.load(customPath));
+    CHECK(customCfg.app_name == "my-custom-assistant");
+
     // Corrupted JSON resilience test
     std::filesystem::path corruptPath = tempDir / "corrupted_config.json";
     {
