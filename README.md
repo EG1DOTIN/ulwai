@@ -1,17 +1,11 @@
-<p align="center">
-  <img src="resources/icons/ulwai-icon-128.png" alt="ULWAI — Ultra-Lightweight AI Assistant" width="112" height="112" />
-</p>
+![ULWAI — Ultra-Lightweight AI Assistant](resources/icons/ulwai-icon-128.png)
 
-<h1 align="center">ULWAI (ulw-ai-assistant) — Ultra-Lightweight AI Assistant</h1>
-
-<p align="center">
+# ULWAI (ulw-ai-assistant) — Ultra-Lightweight AI Assistant
 
 [![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FEG1DOTIN%2Fulwai%2Fmain%2FVERSION&search=(%5B0-9.%5D%2B)&label=version&color=blue)](VERSION)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-20-purple.svg)](CMakeLists.txt)
 [![RAM Usage](https://img.shields.io/badge/RAM-~40--90MB%20typical-success.svg)](docs/ARCHITECTURE.md)
-
-</p>
 
 > **Current Version:** Defined in [`VERSION`](VERSION) (single source of truth across CMake, C++, scripts, CI, and packaging)
 > 
