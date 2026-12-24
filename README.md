@@ -3,11 +3,11 @@
 [![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FEG1DOTIN%2Fulwai%2Fmain%2FVERSION&search=(%5B0-9.%5D%2B)&label=version&color=blue)](VERSION)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-20-purple.svg)](CMakeLists.txt)
-[![RAM Usage](https://img.shields.io/badge/RAM-%3C100MB-success.svg)](docs/ARCHITECTURE.md)
+[![RAM Usage](https://img.shields.io/badge/RAM-~40--90MB%20typical-success.svg)](docs/ARCHITECTURE.md)
 
 > **Current Version:** Defined in [`VERSION`](VERSION) (single source of truth across CMake, C++, scripts, CI, and packaging)
 > 
-> **High-performance, native C++20 AI Assistant for Desktop & Terminal — Operates strictly under 100 MB of RAM with full UI.**
+> **High-performance, native C++20 AI Assistant for Desktop & Terminal — Typically runs in ~40–90 MB of RAM with full UI.**
 
 **ULWAI** (`ulw-ai-assistant`) is a high-performance, native C++20 desktop and terminal AI assistant. It combines an intuitive desktop chat experience with a fast, powerful terminal interface, featuring zero heavy runtimes (no Electron, no webview bloat, no Node.js, no Python overhead) and sub-second startup times.
 
@@ -19,7 +19,7 @@
 
 ## ⚡ Key Highlights
 
-- **Ultra-Lightweight Footprint:** Peak memory usage with active GUI is **~40–65 MB of RAM** (well below the 100 MB strict budget), compared to 400–800 MB for typical Electron-based AI frontends.
+- **Ultra-Lightweight Footprint:** Typical memory usage with the active desktop GUI is **~40–90 MB of RAM** (CLI mode uses **<15 MB**), compared to 400–800 MB for typical Electron-based AI frontends. *(Note: importing very large `conversations.json` backups, rendering extremely long threads, or attaching large files can temporarily exceed 100 MB while JSON DOMs are parsed in memory.)*
 - **Dual Mode (UI & CLI):**
   - **Desktop UI Mode:** Modern ChatGPT / LibreChat-inspired dark interface with multi-turn conversation memory, real-time token streaming, syntax-styled code blocks with one-click copy, collapsible history sidebar, live conversation title search with advanced filters (`[Aa]` Case-Sensitive, `[W]` Whole Word, `[.*]` Regex), and file attachment support.
   - **Terminal / CLI Mode:** One-shot queries, code mode (`-c`), safe shell command generation & execution (`-s`), and interactive REPL shell (`--cli`).
@@ -48,7 +48,7 @@ Comprehensive architectural and engineering documentation is available in the [`
 
 | Document | Description |
 | :--- | :--- |
-| 🏗️ [**Architecture & Design**](docs/ARCHITECTURE.md) | Component hierarchy, dual-mode branching, memory optimizations (<100MB RAM), and Mermaid diagrams. |
+| 🏗️ [**Architecture & Design**](docs/ARCHITECTURE.md) | Component hierarchy, dual-mode branching, low-memory optimizations (~40–90 MB typical GUI), and Mermaid diagrams. |
 | ⚡ [**Query Flow & Streaming**](docs/QUERY_FLOW.md) | Sequence diagrams of async `AiWorker` streaming, SSE chunk parsing, and safe shell execution approval loop. |
 | 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | In-depth guide to all 7 backends (Pollinations, DuckDuckGo, Ollama, OpenAI, OpenRouter, Grok, Hugging Face). |
 | 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (35+ suites) and multi-OS GitHub Actions workflow specification. |

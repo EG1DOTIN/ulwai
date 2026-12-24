@@ -2,7 +2,7 @@
 
 > **High-performance, ultra-lightweight, dual-mode (Desktop UI & Terminal CLI) AI Assistant in modern C++20.**
 
-ULWAI is engineered from the ground up to achieve a fast, delightful conversational experience comparable to ChatGPT or LibreChat while strictly respecting an ultra-low memory budget (**< 100 MB RAM** peak with full graphical desktop UI).
+ULWAI is engineered from the ground up to achieve a fast, delightful conversational experience comparable to ChatGPT or LibreChat while keeping typical desktop memory usage very low (**~40–90 MB RAM** typical with full GUI; CLI **< 15 MB**). Large JSON imports (e.g., full ChatGPT `conversations.json` exports), very long threads, or large file attachments can temporarily exceed 100 MB during parsing and rendering.
 
 ---
 
@@ -90,7 +90,7 @@ flowchart TD
 
 ## 2. Core Architectural Pillars
 
-### A. Sub-100MB Memory Budget (< 60MB Typical)
+### A. Low-Memory Target (~40–90 MB Typical GUI)
 Electron-based AI frontends (such as LibreChat Desktop or ChatGPT Electron wrappers) easily consume 400 MB to 1 GB of RAM because they bundle an entire Chromium web browser and Node.js runtime. 
 
 ULWAI achieves its tiny footprint through:

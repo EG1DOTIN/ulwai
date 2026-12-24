@@ -2,7 +2,7 @@
 Type=Application
 Name=ULWAI AI Assistant
 GenericName=AI Desktop Assistant
-Comment=Ultra-Lightweight C++ AI Assistant for Desktop & Terminal (sub-100MB RAM)
+Comment=Ultra-Lightweight C++ AI Assistant for Desktop & Terminal
 Exec=ulwai %U
 Icon=ulwai
 Categories=Utility;Development;Network;

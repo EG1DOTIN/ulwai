@@ -16,7 +16,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 
 project(${ULWAI_PROJECT_NAME}
     VERSION ${ULWAI_VERSION}
-    DESCRIPTION "Ultra-Lightweight C++ AI Assistant (Terminal & Desktop UI under 100MB RAM)"
+    DESCRIPTION "Ultra-Lightweight C++ AI Assistant (Native Terminal & Desktop UI)"
     LANGUAGES C CXX
 )
 

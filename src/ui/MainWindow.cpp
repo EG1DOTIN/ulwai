@@ -599,7 +599,7 @@ void MainWindow::setupUi() {
     splitter->setStretchFactor(1, 1);
     rootLayout->addWidget(splitter, 1);
 
-    statusBar()->showMessage(QString("ULWAI Assistant v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. Max RAM budget: 100MB");
+    statusBar()->showMessage(QString("ULWAI Assistant v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. (~40–90 MB RAM typical)");
 }
 
 AssistantMode MainWindow::getSelectedMode() const noexcept {
@@ -907,7 +907,7 @@ void MainWindow::onAboutRequested() {
     verLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(verLabel);
 
-    auto* desc = new QLabel("Ultra-Lightweight C++ AI Assistant for Desktop & Terminal.<br>Engineered strictly for sub-100MB RAM with native C++20 performance.", &aboutDialog);
+    auto* desc = new QLabel("Ultra-Lightweight C++ AI Assistant for Desktop & Terminal.<br>Native C++20 performance with ~40–90 MB typical desktop RAM usage.", &aboutDialog);
     desc->setAlignment(Qt::AlignCenter);
     desc->setWordWrap(true);
     desc->setStyleSheet(QString("color: #a1a1aa; font-size: %1px; line-height: 1.5;").arg(sp(14)));
