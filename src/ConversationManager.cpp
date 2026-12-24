@@ -229,13 +229,18 @@ void ConversationManager::newSession(const std::string& title) {
     session_.model = config_.resolveModel(session_.engine);
 }
 
-void ConversationManager::addMessage(Role role, std::string content, bool isShell, std::string shellOutput, bool isCode) {
+void ConversationManager::addMessage(Role role, std::string content, bool isShell, std::string shellOutput, bool isCode,
+                                     std::string engine, std::string model) {
     ChatMessage msg;
     msg.role = role;
     msg.content = std::move(content);
     msg.timestamp = utils::getCurrentTimeReadable();
     msg.is_shell_command = isShell;
     msg.shell_command_output = std::move(shellOutput);
+    if (role == Role::Assistant) {
+        msg.engine = std::move(engine);
+        msg.model = std::move(model);
+    }
 
     if (isCode) {
         std::string detected;
@@ -304,6 +309,8 @@ bool ConversationManager::saveCurrentSession() {
         item["is_shell"] = m.is_shell_command;
         item["shell_output"] = m.shell_command_output;
         item["is_code"] = m.is_code_only;
+        if (!m.engine.empty()) item["engine"] = m.engine;
+        if (!m.model.empty()) item["model"] = m.model;
         msgs.push_back(item);
     }
     j["messages"] = msgs;
@@ -367,6 +374,8 @@ bool ConversationManager::loadSession(const std::string& sessionId) {
                 m.is_shell_command = item.value("is_shell", false);
                 m.shell_command_output = item.value("shell_output", "");
                 m.is_code_only = item.value("is_code", false);
+                m.engine = item.value("engine", "");
+                m.model = item.value("model", "");
                 if (m.is_code_only) {
                     std::string detected;
                     if (utils::hasSignificantNaturalLanguageScript(m.content) ||
@@ -614,7 +623,8 @@ std::string ConversationManager::exportToMarkdown() const {
         if (m.role == Role::User) {
             ss << "### 👤 User (" << m.timestamp << ")\n\n" << m.content << "\n\n";
         } else if (m.role == Role::Assistant) {
-            ss << "### 🤖 Assistant (" << m.timestamp << ")\n\n" << m.content << "\n\n";
+            std::string label = utils::formatAssistantLabel(m.engine, m.model, session_.id);
+            ss << "### 🤖 " << label << " (" << m.timestamp << ")\n\n" << m.content << "\n\n";
             if (m.is_shell_command && !m.shell_command_output.empty()) {
                 ss << "```console\n" << m.shell_command_output << "\n```\n\n";
             }
@@ -646,10 +656,12 @@ std::string ConversationManager::exportToHtml() const {
 
     for (const auto& m : session_.messages) {
         std::string roleClass = (m.role == Role::User) ? "user" : "assistant";
-        std::string roleLabel = (m.role == Role::User) ? "User" : "Assistant";
+        std::string roleLabel = (m.role == Role::User)
+            ? "User"
+            : utils::formatAssistantLabel(m.engine, m.model, session_.id);
 
         ss << "<div class=\"msg " << roleClass << "\">";
-        ss << "<div class=\"author\">" << roleLabel << " • " << utils::escapeHtml(m.timestamp) << "</div>";
+        ss << "<div class=\"author\">" << utils::escapeHtml(roleLabel) << " • " << utils::escapeHtml(m.timestamp) << "</div>";
         ss << utils::markdownToHtml(m.content);
         if (m.is_shell_command && !m.shell_command_output.empty()) {
             ss << "<pre><code>" << utils::escapeHtml(m.shell_command_output) << "</code></pre>";
@@ -684,6 +696,11 @@ std::string ConversationManager::exportAllConversationsJson() const {
                     conv["title"] = title;
                     conv["create_time"] = createdAt;
                     conv["update_time"] = updatedAt;
+                    std::string convEngine = j.value("engine", "");
+                    std::string convModel = j.value("model", "");
+                    if (!convEngine.empty()) conv["engine"] = convEngine;
+                    if (!convModel.empty()) conv["model"] = convModel;
+                    if (!convModel.empty()) conv["default_model_slug"] = convModel;
 
                     json msgs = json::array();
                     json mapping = json::object();
@@ -718,6 +735,14 @@ std::string ConversationManager::exportAllConversationsJson() const {
                                 {"parts", json::array({item.value("content", "")})}
                             };
                             msgObj["create_time"] = item.value("timestamp", "");
+                            std::string msgModel = item.value("model", convModel);
+                            std::string msgEngine = item.value("engine", convEngine);
+                            if (!msgModel.empty() || !msgEngine.empty()) {
+                                json meta = json::object();
+                                if (!msgModel.empty()) meta["model_slug"] = msgModel;
+                                if (!msgEngine.empty()) meta["engine"] = msgEngine;
+                                msgObj["metadata"] = std::move(meta);
+                            }
                             node["message"] = msgObj;
 
                             mapping[nodeId] = node;
@@ -816,11 +841,23 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
         if (updatedAt.empty()) updatedAt = imported.created_at;
         imported.updated_at = updatedAt;
 
-        imported.engine = config_.default_engine;
-        imported.model = config_.resolveModel(imported.engine);
+        std::string convEngine = (conv.contains("engine") && conv["engine"].is_string()) ? conv["engine"].get<std::string>() : "";
+        if (convEngine.empty() && conv.contains("endpoint") && conv["endpoint"].is_string()) {
+            convEngine = conv["endpoint"].get<std::string>();
+        }
+        std::string convModel = (conv.contains("default_model_slug") && conv["default_model_slug"].is_string()) ? conv["default_model_slug"].get<std::string>() : "";
+        if (convModel.empty() && conv.contains("model") && conv["model"].is_string()) {
+            convModel = conv["model"].get<std::string>();
+        }
+
+        imported.engine = convEngine;
+        imported.model = convModel;
 
         // Case A: ChatGPT mapping tree format
         if (conv.contains("mapping") && conv["mapping"].is_object()) {
+            if (imported.engine.empty()) {
+                imported.engine = "chatgpt";
+            }
             const auto& mapping = conv["mapping"];
             std::vector<json> messageNodes;
 
@@ -892,6 +929,30 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
                 m.role = stringToRole(roleStr);
                 m.content = textContent;
                 m.timestamp = ts;
+
+                if (m.role == Role::Assistant) {
+                    std::string msgModel;
+                    std::string msgEngine = imported.engine;
+                    if (msgNode.contains("metadata") && msgNode["metadata"].is_object()) {
+                        const auto& meta = msgNode["metadata"];
+                        if (meta.contains("model_slug") && meta["model_slug"].is_string()) {
+                            msgModel = meta["model_slug"].get<std::string>();
+                        } else if (meta.contains("model") && meta["model"].is_string()) {
+                            msgModel = meta["model"].get<std::string>();
+                        }
+                        if (meta.contains("engine") && meta["engine"].is_string()) {
+                            msgEngine = meta["engine"].get<std::string>();
+                        }
+                    }
+                    if (msgModel.empty()) {
+                        msgModel = imported.model;
+                    }
+                    m.engine = std::move(msgEngine);
+                    m.model = std::move(msgModel);
+                    if (imported.model.empty() && !m.model.empty()) {
+                        imported.model = m.model;
+                    }
+                }
                 imported.messages.push_back(std::move(m));
             }
         }
@@ -919,8 +980,29 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
                 m.role = stringToRole(roleStr);
                 m.content = text;
                 m.timestamp = ts;
+
+                if (m.role == Role::Assistant) {
+                    std::string msgEngine = (item.contains("engine") && item["engine"].is_string()) ? item["engine"].get<std::string>() : "";
+                    if (msgEngine.empty() && item.contains("endpoint") && item["endpoint"].is_string()) {
+                        msgEngine = item["endpoint"].get<std::string>();
+                    }
+                    if (msgEngine.empty()) msgEngine = imported.engine;
+
+                    std::string msgModel = (item.contains("model") && item["model"].is_string()) ? item["model"].get<std::string>() : imported.model;
+                    m.engine = std::move(msgEngine);
+                    m.model = std::move(msgModel);
+                    if (imported.engine.empty() && !m.engine.empty()) imported.engine = m.engine;
+                    if (imported.model.empty() && !m.model.empty()) imported.model = m.model;
+                }
                 imported.messages.push_back(std::move(m));
             }
+        }
+
+        if (imported.engine.empty()) {
+            imported.engine = config_.default_engine;
+        }
+        if (imported.model.empty() && imported.engine != "chatgpt") {
+            imported.model = config_.resolveModel(imported.engine);
         }
 
         if (!imported.messages.empty()) {
@@ -942,6 +1024,8 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
                 m["is_shell"] = msg.is_shell_command;
                 m["shell_output"] = msg.shell_command_output;
                 m["is_code"] = msg.is_code_only;
+                if (!msg.engine.empty()) m["engine"] = msg.engine;
+                if (!msg.model.empty()) m["model"] = msg.model;
                 msgs.push_back(m);
             }
             j["messages"] = msgs;

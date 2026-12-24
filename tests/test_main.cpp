@@ -638,12 +638,13 @@ void testConversationManagerEdgeCases() {
     CHECK(exportedAllJson.find("\"messages\"") != std::string::npos);
     CHECK(exportedAllJson.find("\"mapping\"") != std::string::npos);
 
-    // 9. Import Conversations JSON - ChatGPT format with mapping tree and attachment fallback
+    // 9. Import Conversations JSON - ChatGPT format with mapping tree, model_slug, and attachment fallback
     std::string chatGptJson = R"([
       {
         "id": "chatgpt_sample_01",
         "title": "ChatGPT Python Data Analysis",
         "create_time": 1700000000.0,
+        "default_model_slug": "gpt-4o",
         "current_node": "node_assistant_2",
         "mapping": {
           "node_root": {
@@ -679,6 +680,7 @@ void testConversationManagerEdgeCases() {
               "id": "msg_a2",
               "author": {"role": "assistant"},
               "create_time": 1700000020.0,
+              "metadata": {"model_slug": "gpt-4o-mini"},
               "content": {
                 "content_type": "text",
                 "parts": [
@@ -697,19 +699,30 @@ void testConversationManagerEdgeCases() {
     CHECK(importedCgtCount == 1);
     (void)importedCgtCount;
     CHECK(loaderMgr.currentSession().title == "ChatGPT Python Data Analysis");
+    CHECK(loaderMgr.currentSession().engine == "chatgpt");
     CHECK(loaderMgr.currentSession().messages.size() == 2);
     // User message has attachment fallback link and table
     CHECK(loaderMgr.currentSession().messages[0].content.find("[Attachment: data_chart.png](https://example.com/data_chart.png)") != std::string::npos);
     CHECK(loaderMgr.currentSession().messages[0].content.find("| Item | Val |") != std::string::npos);
-    // Assistant message has code block
+    // Assistant message preserves ChatGPT model_slug metadata
     CHECK(loaderMgr.currentSession().messages[1].role == ulwai::Role::Assistant);
+    CHECK(loaderMgr.currentSession().messages[1].engine == "chatgpt");
+    CHECK(loaderMgr.currentSession().messages[1].model == "gpt-4o-mini");
+    CHECK(ulwai::utils::formatAssistantLabel(loaderMgr.currentSession().messages[1].engine,
+                                             loaderMgr.currentSession().messages[1].model,
+                                             loaderMgr.currentSession().id) == "ChatGPT (gpt-4o-mini)");
+    CHECK(loaderMgr.exportToMarkdown().find("ChatGPT (gpt-4o-mini)") != std::string::npos);
+    CHECK(loaderMgr.exportToHtml().find("ChatGPT (gpt-4o-mini)") != std::string::npos);
+    CHECK(loaderMgr.exportAllConversationsJson().find("\"model_slug\": \"gpt-4o-mini\"") != std::string::npos);
     CHECK(!loaderMgr.currentSession().messages[1].code_blocks.empty());
 
-    // 10. Import Conversations JSON - LibreChat format with messages array
+    // 10. Import Conversations JSON - LibreChat format with messages array and endpoint/model
     std::string libreChatJson = R"([
       {
         "conversationId": "libre_sample_02",
         "title": "LibreChat C++ Concurrency",
+        "endpoint": "anthropic",
+        "model": "claude-3-5-sonnet",
         "createdAt": "2024-05-01 10:00:00",
         "messages": [
           {
@@ -733,6 +746,11 @@ void testConversationManagerEdgeCases() {
     CHECK(loaderMgr.currentSession().messages.size() == 2);
     CHECK(loaderMgr.currentSession().messages[0].role == ulwai::Role::User);
     CHECK(loaderMgr.currentSession().messages[1].role == ulwai::Role::Assistant);
+    CHECK(loaderMgr.currentSession().messages[1].engine == "anthropic");
+    CHECK(loaderMgr.currentSession().messages[1].model == "claude-3-5-sonnet");
+    CHECK(ulwai::utils::formatAssistantLabel("anthropic", "claude-3-5-sonnet") == "Anthropic (claude-3-5-sonnet)");
+    CHECK(ulwai::utils::formatAssistantLabel("", "", "import_legacy_123") == "Imported AI");
+    CHECK(ulwai::utils::formatAssistantLabel("", "", "session_123") == "ULWAI AI");
     CHECK(!loaderMgr.currentSession().messages[1].code_blocks.empty());
 
     // 11. Import Edge Cases - Invalid / Empty JSON

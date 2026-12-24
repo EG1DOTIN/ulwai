@@ -271,6 +271,52 @@ std::string formatLanguageLabel(std::string_view lang) {
     return res;
 }
 
+std::string formatAssistantLabel(
+    std::string_view engine,
+    std::string_view model,
+    std::string_view sessionId)
+{
+    auto trim = [](std::string_view sv) noexcept {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+
+    engine = trim(engine);
+    model = trim(model);
+
+    if (engine.empty() && model.empty()) {
+        return sessionId.starts_with("import_") ? "Imported AI" : "ULWAI AI";
+    }
+
+    std::string engLower(engine);
+    for (char& c : engLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    std::string provider;
+    if (engLower == "chatgpt") provider = "ChatGPT";
+    else if (engLower == "pollinations" || engLower == "free") provider = "Pollinations";
+    else if (engLower == "openai") provider = "OpenAI";
+    else if (engLower == "openrouter") provider = "OpenRouter";
+    else if (engLower == "ollama") provider = "Ollama";
+    else if (engLower == "grok") provider = "xAI Grok";
+    else if (engLower == "huggingface") provider = "Hugging Face";
+    else if (engLower == "duckduckgo" || engLower == "duck") provider = "DuckDuckGo";
+    else if (engLower == "anthropic") provider = "Anthropic";
+    else if (engLower == "google" || engLower == "gemini") provider = "Google";
+    else if (!engine.empty()) {
+        provider = std::string(engine);
+        provider[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(provider[0])));
+    }
+
+    if (provider.empty()) {
+        return std::string(model);
+    }
+    if (model.empty() || model == "default") {
+        return provider;
+    }
+    return provider + " (" + std::string(model) + ")";
+}
+
 bool hasSignificantNaturalLanguageScript(std::string_view text) {
     size_t nonLatinCount = 0;
     const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());

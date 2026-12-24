@@ -53,6 +53,8 @@ struct ChatMessage {
     bool is_shell_command{false};
     std::string shell_command_output;
     bool is_code_only{false};
+    std::string engine;
+    std::string model;
 };
 
 struct ChatSession {

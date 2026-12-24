@@ -109,8 +109,11 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg, size_t message
     } else if (msg.role == Role::Assistant) {
         html.append("<div class='message-row'>");
         html.append("<div class='assistant-bubble'>");
-        html.append("<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI <span class='time-label'>" +
-                    QString::fromStdString(msg.timestamp) + "</span></div>");
+        std::string assistantLabel = utils::formatAssistantLabel(msg.engine, msg.model, activeSessionId_);
+        html.append("<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> " +
+                    QString::fromStdString(utils::escapeHtml(assistantLabel)) +
+                    " <span class='time-label'>" +
+                    QString::fromStdString(utils::escapeHtml(msg.timestamp)) + "</span></div>");
 
         if (msg.is_shell_command) {
             std::string cmd = utils::stripShellMarkdown(msg.content);

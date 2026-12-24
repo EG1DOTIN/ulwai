@@ -33,6 +33,15 @@ void escapeHtmlToStream(std::ostream& out, std::string_view text);
  */
 [[nodiscard]] bool isInteractiveShellCommand(std::string_view command) noexcept;
 [[nodiscard]] std::string formatLanguageLabel(std::string_view lang);
+
+/**
+ * @brief Formats a display label for an assistant message header based on stored engine/model.
+ *        Falls back to "Imported AI" for legacy imported sessions or "ULWAI AI" otherwise.
+ */
+[[nodiscard]] std::string formatAssistantLabel(
+    std::string_view engine,
+    std::string_view model,
+    std::string_view sessionId = "");
 [[nodiscard]] bool hasSignificantNaturalLanguageScript(std::string_view text);
 [[nodiscard]] bool isLikelyPureCode(std::string_view text, std::string& detectedLang);
 [[nodiscard]] size_t parseCopyBlockIndex(std::string_view url, bool& ok);

@@ -205,7 +205,7 @@ int CliRunner::executeSinglePrompt(
     std::cout << "\033[1;32m[" << client->name() << "]\033[0m Processing...\r" << std::flush;
 
     std::vector<ChatMessage> msgs;
-    msgs.push_back({Role::User, prompt, "", {}, isShellMode, ""});
+    msgs.push_back({Role::User, prompt, "", {}, isShellMode, "", isCodeMode, "", ""});
 
     std::string result;
     if (isShellMode) {
@@ -228,11 +228,11 @@ int CliRunner::executeSinglePrompt(
                 std::cout << "\n\033[1;31m[Exit code: " << ret << "]\033[0m\n";
             }
             conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, output);
+            conversation_.addMessage(Role::Assistant, result, true, output, false, engine, config_.resolveModel(engine));
         } else {
             std::cout << "Execution cancelled.\n";
             conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user");
+            conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user", false, engine, config_.resolveModel(engine));
         }
     } else {
         std::cout << "\r\033[K";
@@ -248,7 +248,7 @@ int CliRunner::executeSinglePrompt(
         std::cout << "\n";
 
         conversation_.addMessage(Role::User, prompt);
-        conversation_.addMessage(Role::Assistant, result);
+        conversation_.addMessage(Role::Assistant, result, false, "", isCodeMode, engine, config_.resolveModel(engine));
     }
 
     return 0;
@@ -342,7 +342,7 @@ int CliRunner::runInteractive() {
             std::cout << response;
         }
         std::cout << "\n\n";
-        conversation_.addMessage(Role::Assistant, response);
+        conversation_.addMessage(Role::Assistant, response, false, "", false, currentEngine, config_.resolveModel(currentEngine));
     }
 
     return 0;

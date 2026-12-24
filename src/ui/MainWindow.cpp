@@ -659,6 +659,8 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
 
     isGenerating_ = true;
     activeRequestMode_ = mode;
+    activeRequestEngine_ = engine;
+    activeRequestModel_ = config_.resolveModel(engine);
     sendBtn_->setVisible(false);
     stopBtn_->setVisible(true);
     accumulatedStreamText_.clear();
@@ -695,7 +697,8 @@ void MainWindow::onStopClicked() {
     if (!accumulatedStreamText_.empty()) {
         bool isShell = (activeRequestMode_ == AssistantMode::Shell);
         bool isCode = (activeRequestMode_ == AssistantMode::Code);
-        conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode);
+        conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode,
+                                 activeRequestEngine_, activeRequestModel_);
         chatView_->appendMessage(conversation_.currentSession().messages.back());
     }
 }
@@ -723,7 +726,8 @@ void MainWindow::onWorkerFinished(const QString& fullText, const QString& error)
 
     bool isShell = (activeRequestMode_ == AssistantMode::Shell);
     bool isCode = (activeRequestMode_ == AssistantMode::Code);
-    conversation_.addMessage(Role::Assistant, response, isShell, "", isCode);
+    conversation_.addMessage(Role::Assistant, response, isShell, "", isCode,
+                             activeRequestEngine_, activeRequestModel_);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->refreshSessions();
     sidebar_->selectSession(conversation_.currentSession().id);

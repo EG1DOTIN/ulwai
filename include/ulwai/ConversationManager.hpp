@@ -41,7 +41,8 @@ public:
 
     [[nodiscard]] std::vector<SessionMetadata> listSessions() const;
 
-    void addMessage(Role role, std::string content, bool isShell = false, std::string shellOutput = "", bool isCode = false);
+    void addMessage(Role role, std::string content, bool isShell = false, std::string shellOutput = "", bool isCode = false,
+                    std::string engine = "", std::string model = "");
     [[nodiscard]] bool updateMessageShellOutput(size_t messageIndex, std::string output);
     void clearCurrentMessages();
 

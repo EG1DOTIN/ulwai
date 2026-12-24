@@ -149,6 +149,8 @@ private:
 
     AiWorker* currentWorker_{nullptr};
     AssistantMode activeRequestMode_{AssistantMode::Chat};
+    std::string activeRequestEngine_;
+    std::string activeRequestModel_;
     std::string accumulatedStreamText_;
     bool isGenerating_{false};
     int zoomDeltaAccumulator_{0};

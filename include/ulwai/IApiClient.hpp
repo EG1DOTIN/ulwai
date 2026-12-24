@@ -37,7 +37,7 @@ public:
         StreamCallback onToken = nullptr)
     {
         std::vector<ChatMessage> msgs;
-        msgs.push_back({Role::User, prompt, "", {}, false, ""});
+        msgs.push_back({Role::User, prompt, "", {}, false, "", false, "", ""});
         return chat(msgs, system_prompt, onToken);
     }
 
