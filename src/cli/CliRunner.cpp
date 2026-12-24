@@ -53,7 +53,7 @@ void CliRunner::printHelp() const {
               << "  ulwai --cli                         Launch Interactive Terminal Chat REPL\n\n"
               << "\033[1mOPTIONS:\033[0m\n"
               << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface)\n"
-              << "  --model <name>        Model name (for pollinations: openai, mistral, llama, qwen, searchgpt)\n"
+              << "  --model <name>        Model name (for pollinations: openai, openai-fast, gpt-oss)\n"
               << "  -s, --shell           Shell agent mode: generates command and prompts to execute\n"
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
               << "  -f <file>             Attach file content as context with your query\n"
@@ -125,6 +125,9 @@ int CliRunner::run(int argc, char* argv[]) {
             } else {
                 openConfig = true;
             }
+        } else if (!arg.empty() && arg[0] == '-' && arg != "-") {
+            std::cerr << "Error: Unknown option '" << arg << "'. Use --help for usage.\n";
+            return 1;
         } else if (arg[0] != '-') {
             if (!userPrompt.empty()) userPrompt += " ";
             userPrompt += arg;
@@ -146,7 +149,7 @@ int CliRunner::run(int argc, char* argv[]) {
         else if (engine == "huggingface") config_.huggingface.api_key = apiKey;
     }
     if (!model.empty()) {
-        if (engine == "pollinations") config_.pollinations.model = model;
+        if (engine == "pollinations" || engine == "free") config_.pollinations.model = model;
         else if (engine == "openai") config_.openai.model = model;
         else if (engine == "ollama") config_.ollama.model = model;
         else if (engine == "openrouter") config_.openrouter.model = model;
@@ -159,9 +162,10 @@ int CliRunner::run(int argc, char* argv[]) {
     }
 
     if (!filePath.empty()) {
-        std::string content = utils::readFileContents(filePath);
-        if (content.empty()) {
-            std::cerr << "Error: Could not read file '" << filePath << "'\n";
+        bool readOk = false;
+        std::string content = utils::readFileContents(filePath, utils::kDefaultMaxFileReadBytes, &readOk);
+        if (!readOk) {
+            std::cerr << "Error: Could not read file '" << filePath << "' (missing, unreadable, or exceeds 16 MB limit)\n";
             return 1;
         }
         std::string fname = std::filesystem::path(filePath).filename().string();
@@ -231,11 +235,15 @@ int CliRunner::executeSinglePrompt(
         }
     } else {
         std::cout << "\r\033[K";
-        // Stream token by token with live output
-        auto onToken = [](std::string_view token) {
-            std::cout << token << std::flush;
-        };
-        result = client->chat(msgs, sys, onToken);
+        if (config_.stream_output) {
+            auto onToken = [](std::string_view token) {
+                std::cout << token << std::flush;
+            };
+            result = client->chat(msgs, sys, onToken);
+        } else {
+            result = client->chat(msgs, sys, nullptr);
+            std::cout << result;
+        }
         std::cout << "\n";
 
         conversation_.addMessage(Role::User, prompt);
@@ -279,15 +287,36 @@ int CliRunner::runInteractive() {
             continue;
         }
         if (line.starts_with("/engine ")) {
-            currentEngine = line.substr(8);
-            std::cout << "Engine switched to: " << currentEngine << "\n\n";
+            std::string eng = line.substr(8);
+            auto start = eng.find_first_not_of(" \t\r\n");
+            auto end = eng.find_last_not_of(" \t\r\n");
+            eng = (start == std::string::npos) ? "" : eng.substr(start, end - start + 1);
+            if (eng == "pollinations" || eng == "free" || eng == "duckduckgo" || eng == "duck" ||
+                eng == "ollama" || eng == "openai" || eng == "openrouter" ||
+                eng == "grok" || eng == "huggingface") {
+                currentEngine = (eng == "free") ? "pollinations" : ((eng == "duck") ? "duckduckgo" : eng);
+                std::cout << "Engine switched to: " << currentEngine << "\n\n";
+            } else {
+                std::cout << "\033[1;31mUnknown engine: " << eng << "\033[0m\n"
+                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface\n\n";
+            }
             continue;
         }
         if (line.starts_with("/model ")) {
             std::string newModel = line.substr(7);
-            if (currentEngine == "openai") config_.openai.model = newModel;
+            auto start = newModel.find_first_not_of(" \t\r\n");
+            auto end = newModel.find_last_not_of(" \t\r\n");
+            newModel = (start == std::string::npos) ? "" : newModel.substr(start, end - start + 1);
+            if (newModel.empty()) {
+                std::cout << "Model name cannot be empty.\n\n";
+                continue;
+            }
+            if (currentEngine == "pollinations" || currentEngine == "free") config_.pollinations.model = newModel;
+            else if (currentEngine == "openai") config_.openai.model = newModel;
             else if (currentEngine == "ollama") config_.ollama.model = newModel;
             else if (currentEngine == "openrouter") config_.openrouter.model = newModel;
+            else if (currentEngine == "grok") config_.grok.model = newModel;
+            else if (currentEngine == "huggingface") config_.huggingface.model = newModel;
             std::cout << "Model set to: " << newModel << "\n\n";
             continue;
         }
@@ -300,12 +329,17 @@ int CliRunner::runInteractive() {
         }
 
         std::cout << "\033[1;35mAI: \033[0m";
-        auto onToken = [](std::string_view token) {
-            std::cout << token << std::flush;
-        };
-
         auto msgs = conversation_.getContextMessages();
-        std::string response = client->chat(msgs, config_.system_prompt, onToken);
+        std::string response;
+        if (config_.stream_output) {
+            auto onToken = [](std::string_view token) {
+                std::cout << token << std::flush;
+            };
+            response = client->chat(msgs, config_.system_prompt, onToken);
+        } else {
+            response = client->chat(msgs, config_.system_prompt, nullptr);
+            std::cout << response;
+        }
         std::cout << "\n\n";
         conversation_.addMessage(Role::Assistant, response);
     }

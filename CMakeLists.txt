@@ -191,26 +191,27 @@ target_compile_definitions(ulwai_core
         ULWAI_VERSION_PATCH=${PROJECT_VERSION_PATCH}
 )
 
-# Main executable: ulw-ai-agent
-set(APP_SOURCES src/main.cpp)
-
+# Shared GUI static library so desktop sources and Qt AUTOMOC compile only once
 if(GUI_AVAILABLE)
-    list(APPEND APP_SOURCES ${GUI_SOURCES} ${GUI_HEADERS})
-endif()
-
-add_executable(${ULWAI_PROJECT_NAME} ${APP_SOURCES})
-
-target_link_libraries(${ULWAI_PROJECT_NAME}
-    PRIVATE
-        ulwai_core
-)
-
-if(GUI_AVAILABLE)
-    set_target_properties(${ULWAI_PROJECT_NAME} PROPERTIES
+    add_library(ulwai_gui STATIC ${GUI_SOURCES} ${GUI_HEADERS})
+    set_target_properties(ulwai_gui PROPERTIES
         AUTOMOC ON
         AUTORCC ON
         AUTOUIC ON
     )
+    target_link_libraries(ulwai_gui
+        PUBLIC
+            ulwai_core
+            ${QT_LIBRARIES}
+    )
+    target_compile_definitions(ulwai_gui PUBLIC ULWAI_ENABLE_GUI)
+endif()
+
+# Main executable: ulw-ai-agent
+add_executable(${ULWAI_PROJECT_NAME} src/main.cpp)
+
+if(GUI_AVAILABLE)
+    target_link_libraries(${ULWAI_PROJECT_NAME} PRIVATE ulwai_gui)
     if(APPLE)
         set_target_properties(${ULWAI_PROJECT_NAME} PROPERTIES
             MACOSX_BUNDLE TRUE
@@ -220,31 +221,16 @@ if(GUI_AVAILABLE)
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${ULWAI_VERSION}"
         )
     endif()
-    target_link_libraries(${ULWAI_PROJECT_NAME}
-        PRIVATE
-            ${QT_LIBRARIES}
-    )
-    target_compile_definitions(${ULWAI_PROJECT_NAME} PRIVATE ULWAI_ENABLE_GUI)
+else()
+    target_link_libraries(${ULWAI_PROJECT_NAME} PRIVATE ulwai_core)
 endif()
 
-# Short command name executable: ulwai
-add_executable(ulwai ${APP_SOURCES})
-target_link_libraries(ulwai
-    PRIVATE
-        ulwai_core
-)
-
+# Canonical command name executable: ulwai
+add_executable(ulwai src/main.cpp)
 if(GUI_AVAILABLE)
-    set_target_properties(ulwai PROPERTIES
-        AUTOMOC ON
-        AUTORCC ON
-        AUTOUIC ON
-    )
-    target_link_libraries(ulwai
-        PRIVATE
-            ${QT_LIBRARIES}
-    )
-    target_compile_definitions(ulwai PRIVATE ULWAI_ENABLE_GUI)
+    target_link_libraries(ulwai PRIVATE ulwai_gui)
+else()
+    target_link_libraries(ulwai PRIVATE ulwai_core)
 endif()
 
 # Standalone pure-terminal CLI binary: ulwai-cli (Zero Qt dependencies)

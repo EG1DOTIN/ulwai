@@ -91,6 +91,45 @@ std::string sanitizeSessionId(std::string_view raw) {
     return out;
 }
 
+std::string utf8SafePrefix(std::string_view text, size_t maxBytes) {
+    size_t nl = text.find('\n');
+    if (nl != std::string_view::npos) {
+        text = text.substr(0, nl);
+    }
+    if (text.size() <= maxBytes) {
+        return std::string(text);
+    }
+    size_t cut = maxBytes;
+    // Back up off UTF-8 continuation bytes (10xxxxxx) so multi-byte characters stay intact
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return std::string(text.substr(0, cut));
+}
+
+bool writeFileAtomically(const std::filesystem::path& target, const std::string& content) {
+    std::filesystem::path tmpPath = target;
+    tmpPath += ".tmp";
+    {
+        std::ofstream out(tmpPath, std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.flush();
+        if (out.fail()) {
+            std::error_code ec;
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmpPath, target, ec);
+    if (ec) {
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 ConversationManager::ConversationManager(Config& config)
@@ -123,7 +162,12 @@ std::unique_ptr<IApiClient> ConversationManager::createClient(
         return std::make_unique<DuckDuckGoClient>(config.duckduckgo.endpoint);
     }
     if (eng == "ollama") {
-        return std::make_unique<OllamaClient>(config.ollama.endpoint, config.ollama.model);
+        return std::make_unique<OllamaClient>(
+            config.ollama.endpoint,
+            config.ollama.model,
+            config.temperature,
+            config.max_tokens
+        );
     }
     if (eng == "openai") {
         return std::make_unique<OpenAIClient>(
@@ -138,21 +182,28 @@ std::unique_ptr<IApiClient> ConversationManager::createClient(
         return std::make_unique<OpenRouterClient>(
             config.openrouter.api_key,
             config.openrouter.model,
-            config.openrouter.endpoint
+            config.openrouter.endpoint,
+            "https://github.com/ulw-ai-agent",
+            config.temperature,
+            config.max_tokens
         );
     }
     if (eng == "grok") {
         return std::make_unique<GrokClient>(
             config.grok.api_key,
             config.grok.model,
-            config.grok.endpoint
+            config.grok.endpoint,
+            config.temperature,
+            config.max_tokens
         );
     }
     if (eng == "huggingface") {
         return std::make_unique<HuggingfaceClient>(
             config.huggingface.api_key,
             config.huggingface.model,
-            config.huggingface.endpoint
+            config.huggingface.endpoint,
+            config.temperature,
+            config.max_tokens
         );
     }
 
@@ -165,8 +216,10 @@ void ConversationManager::newSession(const std::string& title) {
     session_ = ChatSession{};
     auto now = std::chrono::system_clock::now();
     auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    static thread_local std::mt19937 rng{std::random_device{}()};
+    std::uniform_int_distribution<int> dist(1000, 999999);
     std::stringstream ss;
-    ss << "session_" << in_time_t << "_" << (rand() % 1000);
+    ss << "session_" << in_time_t << "_" << dist(rng);
 
     session_.id = ss.str();
     session_.title = title;
@@ -197,23 +250,13 @@ void ConversationManager::addMessage(Role role, std::string content, bool isShel
 
     if (role == Role::Assistant) {
         msg.code_blocks = utils::extractCodeBlocks(msg.content);
-        for (auto& cb : msg.code_blocks) {
-            cb.code.shrink_to_fit();
-            cb.language.shrink_to_fit();
-        }
-        msg.code_blocks.shrink_to_fit();
     }
-    msg.content.shrink_to_fit();
 
-    // Auto-update title if it was default
+    // Auto-update title if it was default (UTF-8 safe truncation)
     if (role == Role::User && session_.messages.empty()) {
-        std::string snippet = msg.content.substr(0, std::min<size_t>(msg.content.size(), 30));
-        auto newline_pos = snippet.find('\n');
-        if (newline_pos != std::string::npos) {
-            snippet = snippet.substr(0, newline_pos);
-        }
+        std::string snippet = utf8SafePrefix(msg.content, 40);
         if (!snippet.empty()) {
-            session_.title = snippet;
+            session_.title = std::move(snippet);
         }
     }
 
@@ -255,11 +298,31 @@ bool ConversationManager::saveCurrentSession() {
     j["messages"] = msgs;
 
     std::filesystem::path filePath = history_dir_ / (session_.id + ".json");
-    std::ofstream out(filePath);
-    if (!out.is_open()) return false;
-
-    out << j.dump(2);
-    return true;
+    bool ok = writeFileAtomically(filePath, j.dump(2));
+    if (ok) {
+        if (!metadataCacheValid_) {
+            (void)listSessions();
+        }
+        bool updated = false;
+        for (auto& m : cachedMetadata_) {
+            if (m.id == session_.id) {
+                m.title = session_.title;
+                m.updated_at = session_.updated_at;
+                m.engine = session_.engine;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            cachedMetadata_.push_back({session_.id, session_.title, session_.updated_at, session_.engine});
+        }
+        std::sort(cachedMetadata_.begin(), cachedMetadata_.end(), [](const SessionMetadata& a, const SessionMetadata& b) {
+            if (a.updated_at != b.updated_at) return a.updated_at > b.updated_at;
+            return a.id > b.id;
+        });
+        updateMetadataIndexFile();
+    }
+    return ok;
 }
 
 bool ConversationManager::loadSession(const std::string& sessionId) {
@@ -304,13 +367,7 @@ bool ConversationManager::loadSession(const std::string& sessionId) {
                 }
                 if (m.role == Role::Assistant) {
                     m.code_blocks = utils::extractCodeBlocks(m.content);
-                    for (auto& cb : m.code_blocks) {
-                        cb.code.shrink_to_fit();
-                        cb.language.shrink_to_fit();
-                    }
-                    m.code_blocks.shrink_to_fit();
                 }
-                m.content.shrink_to_fit();
                 session_.messages.push_back(std::move(m));
             }
         }
@@ -340,11 +397,69 @@ bool ConversationManager::deleteSession(const std::string& sessionId) {
         removed = true;
     }
 
+    if (removed) {
+        if (!metadataCacheValid_) {
+            (void)loadMetadataIndexFile();
+        }
+        cachedMetadata_.erase(
+            std::remove_if(cachedMetadata_.begin(), cachedMetadata_.end(),
+                           [&sessionId](const SessionMetadata& m) { return m.id == sessionId; }),
+            cachedMetadata_.end());
+        metadataCacheValid_ = true;
+        updateMetadataIndexFile();
+    }
     if (session_.id == sessionId) {
         newSession();
         return true;
     }
     return removed;
+}
+
+bool ConversationManager::loadMetadataIndexFile() const {
+    std::filesystem::path indexPath = history_dir_ / "index.json";
+    std::error_code ec;
+    if (!std::filesystem::exists(indexPath, ec) || ec) return false;
+
+    std::ifstream in(indexPath);
+    if (!in.is_open()) return false;
+
+    try {
+        json j;
+        in >> j;
+        if (!j.is_array()) return false;
+        cachedMetadata_.clear();
+        cachedMetadata_.reserve(j.size());
+        for (const auto& item : j) {
+            if (!item.is_object()) continue;
+            SessionMetadata meta;
+            meta.id = item.value("id", "");
+            if (meta.id.empty() || !isSafeSessionId(meta.id)) continue;
+            meta.title = item.value("title", "Conversation");
+            meta.updated_at = item.value("updated_at", "");
+            meta.engine = item.value("engine", "");
+            cachedMetadata_.push_back(std::move(meta));
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void ConversationManager::updateMetadataIndexFile() const {
+    std::error_code ec;
+    std::filesystem::create_directories(history_dir_, ec);
+
+    json arr = json::array();
+    for (const auto& m : cachedMetadata_) {
+        if (m.id == session_.id && session_.messages.empty()) continue;
+        json item;
+        item["id"] = m.id;
+        item["title"] = m.title;
+        item["updated_at"] = m.updated_at;
+        item["engine"] = m.engine;
+        arr.push_back(std::move(item));
+    }
+    (void)writeFileAtomically(history_dir_ / "index.json", arr.dump(2));
 }
 
 std::vector<SessionMetadata> ConversationManager::listSessions() const {
@@ -359,22 +474,27 @@ std::vector<SessionMetadata> ConversationManager::listSessions() const {
         return cachedMetadata_;
     }
 
-    for (const auto& entry : std::filesystem::directory_iterator(history_dir_, std::filesystem::directory_options::skip_permission_denied, ec)) {
-        if (ec) break;
-        std::error_code fileEc;
-        if (entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json") {
-            std::ifstream in(entry.path());
-            if (in.is_open()) {
-                try {
-                    json j;
-                    in >> j;
-                    SessionMetadata meta;
-                    meta.id = j.value("id", entry.path().stem().string());
-                    meta.title = j.value("title", "Conversation");
-                    meta.updated_at = j.value("updated_at", "");
-                    meta.engine = j.value("engine", "");
-                    cachedMetadata_.push_back(std::move(meta));
-                } catch (...) {}
+    bool loadedIndex = loadMetadataIndexFile();
+    if (!loadedIndex) {
+        for (const auto& entry : std::filesystem::directory_iterator(history_dir_, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            std::error_code fileEc;
+            if (entry.is_regular_file(fileEc) && !fileEc &&
+                entry.path().extension() == ".json" &&
+                entry.path().filename() != "index.json") {
+                std::ifstream in(entry.path());
+                if (in.is_open()) {
+                    try {
+                        json j;
+                        in >> j;
+                        SessionMetadata meta;
+                        meta.id = j.value("id", entry.path().stem().string());
+                        meta.title = j.value("title", "Conversation");
+                        meta.updated_at = j.value("updated_at", "");
+                        meta.engine = j.value("engine", "");
+                        cachedMetadata_.push_back(std::move(meta));
+                    } catch (...) {}
+                }
             }
         }
     }
@@ -481,7 +601,7 @@ std::string ConversationManager::exportAllConversationsJson() const {
     if (!std::filesystem::exists(history_dir_)) return root.dump(2);
 
     for (const auto& entry : std::filesystem::directory_iterator(history_dir_)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".json") {
+        if (entry.is_regular_file() && entry.path().extension() == ".json" && entry.path().filename() != "index.json") {
             std::ifstream in(entry.path());
             if (in.is_open()) {
                 try {
@@ -762,9 +882,7 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
             j["messages"] = msgs;
 
             std::filesystem::path filePath = history_dir_ / (imported.id + ".json");
-            std::ofstream out(filePath);
-            if (out.is_open()) {
-                out << j.dump(2);
+            if (writeFileAtomically(filePath, j.dump(2))) {
                 lastImportedId = imported.id;
                 importedCount++;
             }
@@ -773,6 +891,12 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
 
     if (importedCount > 0 && !lastImportedId.empty()) {
         (void)loadSession(lastImportedId);
+        // Rebuild index to include imported sessions
+        std::error_code ec;
+        std::filesystem::remove(history_dir_ / "index.json", ec);
+        invalidateCache();
+        (void)listSessions();
+        updateMetadataIndexFile();
     }
 
     return importedCount;
@@ -789,7 +913,9 @@ size_t ConversationManager::deleteAllSessions() {
     for (const auto& entry : std::filesystem::directory_iterator(history_dir_, std::filesystem::directory_options::skip_permission_denied, ec)) {
         if (ec) break;
         std::error_code fileEc;
-        if (entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json") {
+        if (entry.is_regular_file(fileEc) && !fileEc &&
+            entry.path().extension() == ".json" &&
+            entry.path().filename() != "index.json") {
             std::error_code renameEc;
             std::filesystem::rename(entry.path(), trashDir / entry.path().filename(), renameEc);
             if (!renameEc) {
@@ -798,8 +924,48 @@ size_t ConversationManager::deleteAllSessions() {
         }
     }
 
+    std::filesystem::remove(history_dir_ / "index.json", ec);
     newSession();
     return count;
+}
+
+std::string utf8SafePrefix(std::string_view text, size_t maxBytes) {
+    size_t nl = text.find('\n');
+    if (nl != std::string_view::npos) {
+        text = text.substr(0, nl);
+    }
+    if (text.size() <= maxBytes) {
+        return std::string(text);
+    }
+    size_t cut = maxBytes;
+    // Back up off UTF-8 continuation bytes (10xxxxxx) so multi-byte characters stay intact
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return std::string(text.substr(0, cut));
+}
+
+bool writeFileAtomically(const std::filesystem::path& target, const std::string& content) {
+    std::filesystem::path tmpPath = target;
+    tmpPath += ".tmp";
+    {
+        std::ofstream out(tmpPath, std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.flush();
+        if (out.fail()) {
+            std::error_code ec;
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmpPath, target, ec);
+    if (ec) {
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
 }
 
 } // namespace ulwai

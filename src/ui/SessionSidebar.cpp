@@ -27,6 +27,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QScrollBar>
+#include <regex>
 
 namespace ulwai::ui {
 
@@ -114,6 +115,24 @@ void SessionSidebar::filterSessionsByTitle(const QString& query, const TitleSear
     currentFilterOptions_ = options;
 
     std::string q = query.toStdString();
+    if (options.use_regex && !q.empty()) {
+        try {
+            auto flags = std::regex_constants::ECMAScript;
+            if (!options.case_sensitive) flags |= std::regex_constants::icase;
+            std::regex re(q, flags);
+            for (int i = 0; i < sessionList_->count(); ++i) {
+                auto* item = sessionList_->item(i);
+                item->setHidden(!std::regex_search(item->text().toStdString(), re));
+            }
+            return;
+        } catch (...) {
+            for (int i = 0; i < sessionList_->count(); ++i) {
+                sessionList_->item(i)->setHidden(true);
+            }
+            return;
+        }
+    }
+
     for (int i = 0; i < sessionList_->count(); ++i) {
         auto* item = sessionList_->item(i);
         std::string title = item->text().toStdString();

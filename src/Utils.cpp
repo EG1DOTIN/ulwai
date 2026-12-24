@@ -47,21 +47,23 @@
 namespace ulwai::utils {
 
 std::string urlEncode(std::string_view value) {
-    std::ostringstream escaped;
-    escaped.fill('0');
-    escaped << std::hex;
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string escaped;
+    escaped.reserve(value.size() + value.size() / 4);
 
-    for (char c : value) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '~') {
-            escaped << c;
+    for (char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            escaped.push_back(ch);
         } else {
-            escaped << std::uppercase;
-            escaped << '%' << std::setw(2) << static_cast<int>(static_cast<unsigned char>(c));
-            escaped << std::nouppercase;
+            escaped.push_back('%');
+            escaped.push_back(kHex[(c >> 4) & 0x0F]);
+            escaped.push_back(kHex[c & 0x0F]);
         }
     }
 
-    return escaped.str();
+    return escaped;
 }
 
 std::string escapeHtml(std::string_view text) {
@@ -282,9 +284,7 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
         return true;
     }
 
-    // 3. Multi-line scoring & language token analysis
-    std::istringstream stream((std::string(text)));
-    std::string line;
+    // 3. Multi-line scoring & language token analysis (zero-copy string_view scan)
     size_t lineCount = 0;
     size_t commentLines = 0;
     size_t codeSyntaxLines = 0;
@@ -297,12 +297,18 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
     int cssPoints = 0;
     int htmlPoints = 0;
 
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+    size_t scanPos = 0;
+    while (scanPos <= text.size()) {
+        size_t nlPos = text.find('\n', scanPos);
+        std::string_view line = (nlPos == std::string_view::npos)
+                                    ? text.substr(scanPos)
+                                    : text.substr(scanPos, nlPos - scanPos);
+        scanPos = (nlPos == std::string_view::npos) ? text.size() + 1 : nlPos + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         auto lstart = line.find_first_not_of(" \t");
-        if (lstart == std::string::npos) continue;
+        if (lstart == std::string_view::npos) continue;
         lineCount++;
-        std::string_view lstr = std::string_view(line).substr(lstart);
+        std::string_view lstr = line.substr(lstart);
 
         // Comment detection across languages
         if (lstr.starts_with("//") || lstr.starts_with("/*") || lstr.starts_with("* ") || lstr.starts_with("*/")) {

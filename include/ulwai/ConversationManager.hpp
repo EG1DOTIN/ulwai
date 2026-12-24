@@ -68,6 +68,8 @@ private:
 
     void ensureHistoryDirExists();
     void invalidateCache() const noexcept { metadataCacheValid_ = false; } ///< Invalidate metadata cache on any session mutation.
+    void updateMetadataIndexFile() const;
+    [[nodiscard]] bool loadMetadataIndexFile() const;
 };
 
 } // namespace ulwai

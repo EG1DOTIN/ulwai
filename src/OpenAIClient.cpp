@@ -50,6 +50,7 @@ struct StreamContext {
     StreamCallback onToken;
     std::string fullAccumulated;
     std::string buffer;
+    std::string nonSseBody;
     bool hadSseTokens{false};
 };
 
@@ -71,8 +72,11 @@ static size_t openAiStreamCallback(void* contents, size_t size, size_t nmemb, vo
             line.remove_suffix(1);
         }
 
-        if (line.starts_with("data: ")) {
-            std::string_view data = line.substr(6);
+        if (line.starts_with("data:")) {
+            std::string_view data = line.substr(5);
+            if (!data.empty() && data.front() == ' ') {
+                data.remove_prefix(1);
+            }
             if (data == "[DONE]") {
                 continue;
             }
@@ -80,7 +84,8 @@ static size_t openAiStreamCallback(void* contents, size_t size, size_t nmemb, vo
                 auto j = json::parse(data);
                 if (j.contains("choices") && j["choices"].is_array() && !j["choices"].empty()) {
                     const auto& choice = j["choices"][0];
-                    if (choice.contains("delta") && choice["delta"].contains("content")) {
+                    if (choice.contains("delta") && choice["delta"].is_object() &&
+                        choice["delta"].contains("content") && choice["delta"]["content"].is_string()) {
                         std::string delta = choice["delta"]["content"].get<std::string>();
                         ctx->fullAccumulated.append(delta);
                         ctx->hadSseTokens = true;
@@ -88,10 +93,16 @@ static size_t openAiStreamCallback(void* contents, size_t size, size_t nmemb, vo
                             ctx->onToken(delta);
                         }
                     }
+                } else if (j.contains("error")) {
+                    ctx->nonSseBody.append(data);
+                    ctx->nonSseBody.push_back('\n');
                 }
             } catch (...) {
                 // Ignore SSE heartbeat or non-json chunk
             }
+        } else if (!ctx->hadSseTokens && !line.empty() && ctx->nonSseBody.size() < 65536) {
+            ctx->nonSseBody.append(line);
+            ctx->nonSseBody.push_back('\n');
         }
     }
 
@@ -107,6 +118,12 @@ std::string OpenAIClient::chat(
     const std::string& system_prompt,
     StreamCallback onToken)
 {
+    if (require_api_key_ && api_key_.empty()) {
+        std::string err = missing_key_message_.empty() ? "API Key required." : missing_key_message_;
+        if (onToken) onToken(err);
+        return err;
+    }
+
     net::UniqueCurl curl(curl_easy_init());
     if (!curl) return "Error: Failed to initialize CURL";
 
@@ -144,11 +161,18 @@ std::string OpenAIClient::chat(
         std::string auth = "Authorization: Bearer " + api_key_;
         net::appendHeader(headers, auth.c_str());
     }
+    for (const auto& h : extra_headers_) {
+        if (!h.empty()) {
+            net::appendHeader(headers, h.c_str());
+        }
+    }
 
     curl_easy_setopt(curl.get(), CURLOPT_URL, endpoint_.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, payload.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 120L);
+    net::configureCurlCancellation(curl.get(), cancel_flag_);
 
     if (onToken) {
         curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, openAiStreamCallback);
@@ -160,32 +184,49 @@ std::string OpenAIClient::chat(
 
     CURLcode res = curl_easy_perform(curl.get());
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) {
+        return streamCtx.fullAccumulated;
+    }
+
     if (res != CURLE_OK) {
         std::string err = std::string("Network Error (CURL): ") + curl_easy_strerror(res);
         if (onToken) onToken(err);
         return err;
     }
 
-    if (onToken && streamCtx.hadSseTokens) {
+    long httpCode = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &httpCode);
+
+    if (onToken && streamCtx.hadSseTokens && httpCode < 400) {
         return streamCtx.fullAccumulated;
     }
 
     // Either non-streaming or server returned an error body / non-SSE json
-    std::string toParse = onToken ? (streamCtx.buffer.empty() ? streamCtx.fullAccumulated : streamCtx.buffer) : rawResponse;
+    std::string toParse;
+    if (onToken) {
+        if (!streamCtx.nonSseBody.empty()) {
+            toParse = streamCtx.nonSseBody + streamCtx.buffer;
+        } else {
+            toParse = streamCtx.buffer.empty() ? streamCtx.fullAccumulated : streamCtx.buffer;
+        }
+    } else {
+        toParse = rawResponse;
+    }
 
     try {
         auto j = json::parse(toParse);
-        if (j.contains("choices") && j["choices"].is_array() && !j["choices"].empty()) {
+        if (httpCode < 400 && j.contains("choices") && j["choices"].is_array() && !j["choices"].empty()) {
             const auto& choice = j["choices"][0];
-            if (choice.contains("message") && choice["message"].contains("content")) {
+            if (choice.contains("message") && choice["message"].is_object() &&
+                choice["message"].contains("content") && choice["message"]["content"].is_string()) {
                 std::string fullContent = choice["message"]["content"].get<std::string>();
                 if (onToken && !streamCtx.hadSseTokens) onToken(fullContent);
                 return fullContent;
             }
         }
         if (j.contains("error")) {
-            std::string errDesc = "API Error: ";
-            if (j["error"].is_object() && j["error"].contains("message")) {
+            std::string errDesc = error_prefix_;
+            if (j["error"].is_object() && j["error"].contains("message") && j["error"]["message"].is_string()) {
                 errDesc += j["error"]["message"].get<std::string>();
             } else {
                 errDesc += j["error"].dump();
@@ -194,7 +235,16 @@ std::string OpenAIClient::chat(
             return errDesc;
         }
     } catch (...) {
-        // Return raw content if not JSON
+        // Fall through to HTTP status check or raw return
+    }
+
+    if (httpCode >= 400) {
+        std::string err = error_prefix_ + "HTTP " + std::to_string(httpCode);
+        if (!toParse.empty()) {
+            err += ": " + toParse.substr(0, std::min<size_t>(toParse.size(), 512));
+        }
+        if (onToken) onToken(err);
+        return err;
     }
 
     return toParse;

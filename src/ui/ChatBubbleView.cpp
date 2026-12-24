@@ -187,10 +187,6 @@ void ChatBubbleView::renderFromCache() {
             });
         }
     }
-
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
 }
 
 void ChatBubbleView::appendMessage(const ChatMessage& msg) {
@@ -217,44 +213,30 @@ void ChatBubbleView::appendMessage(const ChatMessage& msg) {
             verticalScrollBar()->setValue(verticalScrollBar()->maximum());
         });
     }
-
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
 }
 
 void ChatBubbleView::startStreamingMessage() {
     isStreaming_ = true;
     streamingBuffer_.clear();
 
+    const QString headerHtml =
+        "<div class='message-row'><div class='assistant-bubble'>"
+        "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
+        "</div></div>";
+
+    QTextCursor cursor(document());
     if (sortLatestFirst_) {
-        QString current = toHtml();
-        int bodyPos = current.indexOf("<body");
-        if (bodyPos != -1) {
-            int closeTag = current.indexOf(">", bodyPos);
-            if (closeTag != -1) {
-                current.insert(closeTag + 1,
-                    "<div class='message-row'><div class='assistant-bubble'>"
-                    "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
-                    "<div id='stream-content'></div></div></div>");
-                setHtml(current);
-            }
-        }
-        streamCursor_ = textCursor();
-        streamCursor_.movePosition(QTextCursor::Start);
-        streamCursor_.movePosition(QTextCursor::Down, QTextCursor::MoveAnchor, 2);
+        cursor.movePosition(QTextCursor::Start);
+        cursor.insertHtml(headerHtml);
+        cursor.movePosition(QTextCursor::PreviousCharacter);
+        streamCursor_ = cursor;
+        streamCursor_.movePosition(QTextCursor::EndOfBlock);
         verticalScrollBar()->setValue(0);
     } else {
-        QString current = toHtml();
-        if (current.contains("</body>")) {
-            current.replace("</body>",
-                "<div class='message-row'><div class='assistant-bubble'>"
-                "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
-                "<div id='stream-content'></div></div></div></body>");
-            setHtml(current);
-        }
-        streamCursor_ = textCursor();
-        streamCursor_.movePosition(QTextCursor::End);
+        cursor.movePosition(QTextCursor::End);
+        cursor.insertHtml(headerHtml);
+        cursor.movePosition(QTextCursor::End);
+        streamCursor_ = cursor;
         verticalScrollBar()->setValue(verticalScrollBar()->maximum());
     }
 }
@@ -263,12 +245,16 @@ void ChatBubbleView::appendStreamingToken(const QString& token) {
     if (!isStreaming_) return;
     streamingBuffer_.append(token);
 
+    // Only auto-scroll if the user is already near the bottom (or top in latest-first mode)
+    auto* sb = verticalScrollBar();
+    const bool followScroll = sortLatestFirst_
+        ? (sb->value() <= 40)
+        : ((sb->maximum() - sb->value()) <= 40);
+
     streamCursor_.insertText(token);
 
-    if (sortLatestFirst_) {
-        verticalScrollBar()->setValue(0);
-    } else {
-        verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+    if (followScroll) {
+        sb->setValue(sortLatestFirst_ ? 0 : sb->maximum());
     }
 }
 

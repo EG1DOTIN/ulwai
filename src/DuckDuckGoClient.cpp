@@ -41,10 +41,10 @@ DuckDuckGoClient::DuckDuckGoClient(std::string endpoint)
 }
 
 static std::string trySimpleConversion(const std::string& query) {
-    std::regex mile_to_km(R"(\b(?:how\s+)?(?:many\s+)?kilometer.*(?:in|from)\s+(?:a\s+)?mile|mile.*kilometer|mile.*km)", std::regex::icase);
-    std::regex km_to_mile(R"(\b(?:how\s+)?(?:many\s+)?mile.*(?:in|from)\s+(?:a\s+)?kilometer|kilometer.*mile|km.*mile)", std::regex::icase);
-    std::regex fahrenheit_to_celsius(R"(\b(?:fahrenheit|°?f).*(?:celsius|°?c)|convert.*fahrenheit.*celsius)", std::regex::icase);
-    std::regex celsius_to_fahrenheit(R"(\b(?:celsius|°?c).*(?:fahrenheit|°?f)|convert.*celsius.*fahrenheit)", std::regex::icase);
+    static const std::regex mile_to_km(R"(\b(?:how\s+)?(?:many\s+)?kilometer.*(?:in|from)\s+(?:a\s+)?mile|mile.*kilometer|mile.*km)", std::regex::icase);
+    static const std::regex km_to_mile(R"(\b(?:how\s+)?(?:many\s+)?mile.*(?:in|from)\s+(?:a\s+)?kilometer|kilometer.*mile|km.*mile)", std::regex::icase);
+    static const std::regex fahrenheit_to_celsius(R"(\b(?:fahrenheit|°?f).*(?:celsius|°?c)|convert.*fahrenheit.*celsius)", std::regex::icase);
+    static const std::regex celsius_to_fahrenheit(R"(\b(?:celsius|°?c).*(?:fahrenheit|°?f)|convert.*celsius.*fahrenheit)", std::regex::icase);
 
     std::ostringstream result;
     if (std::regex_search(query, mile_to_km)) {
@@ -98,13 +98,27 @@ std::string DuckDuckGoClient::chat(
     curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, utils::curlWriteCallback);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &raw);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 20L);
+    net::configureCurlCancellation(curl.get(), cancel_flag_);
     curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "ULWAI-AI-Agent/2.0");
 
     CURLcode res = curl_easy_perform(curl.get());
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) {
+        return "";
+    }
+
     if (res != CURLE_OK) {
         std::string err = std::string("Network Error (CURL): ") + curl_easy_strerror(res);
+        if (onToken) onToken(err);
+        return err;
+    }
+
+    long httpCode = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &httpCode);
+    if (httpCode >= 400) {
+        std::string err = "DuckDuckGo Error: HTTP " + std::to_string(httpCode);
         if (onToken) onToken(err);
         return err;
     }
@@ -156,7 +170,7 @@ std::string DuckDuckGoClient::chat(
                 int count = 0;
                 for (auto& t : topics) {
                     if (count >= 4) break;
-                    if (t.is_object() && t.contains("Text")) {
+                    if (t.is_object() && t.contains("Text") && t["Text"].is_string()) {
                         std::string txt = t["Text"].get<std::string>();
                         if (!txt.empty()) {
                             out << "• " << txt << "\n";

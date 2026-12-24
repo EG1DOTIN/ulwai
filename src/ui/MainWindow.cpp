@@ -90,11 +90,13 @@ void PromptInputEdit::keyPressEvent(QKeyEvent* event) {
 AiWorker::AiWorker(std::shared_ptr<IApiClient> client,
                    std::vector<ChatMessage> messages,
                    std::string systemPrompt,
+                   bool streamOutput,
                    QObject* parent)
     : QThread(parent),
       client_(std::move(client)),
       messages_(std::move(messages)),
-      systemPrompt_(std::move(systemPrompt)) {}
+      systemPrompt_(std::move(systemPrompt)),
+      streamOutput_(streamOutput) {}
 
 void AiWorker::cancel() {
     cancelled_ = true;
@@ -122,7 +124,9 @@ void AiWorker::run() {
     };
 
     try {
-        std::string full = client_->chat(messages_, systemPrompt_, onToken);
+        std::string full = streamOutput_
+            ? client_->chat(messages_, systemPrompt_, onToken)
+            : client_->chat(messages_, systemPrompt_, nullptr);
         if (!cancelled_) {
             emit finished(QString::fromStdString(full), "");
         }
@@ -236,10 +240,6 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     }
 
     statusBar()->showMessage(QString("Zoom: %1px (Ctrl+Scroll or Ctrl++/Ctrl- to adjust)").arg(clamped), 1500);
-
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
 }
 
 void MainWindow::setupUi() {
@@ -365,8 +365,10 @@ void MainWindow::setupUi() {
 
     topBarLayout_->addWidget(searchContainer);
 
-    // Initial populate of modelSelector_
+    // Initial populate of modelSelector_ without overwriting config.json on startup
+    engineSelector_->blockSignals(true);
     onEngineChanged(engineSelector_->currentIndex());
+    engineSelector_->blockSignals(false);
 
     topBarLayout_->addStretch();
 
@@ -567,7 +569,7 @@ void MainWindow::onSendClicked() {
     chatView_->startStreamingMessage();
 
     auto messages = conversation_.getContextMessages();
-    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, this);
+    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, config_.stream_output, this);
     connect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
     connect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
     connect(currentWorker_, &QThread::finished, currentWorker_, &QObject::deleteLater);
@@ -670,8 +672,10 @@ void MainWindow::onEngineChanged(int /*index*/) {
     }
     modelSelector_->blockSignals(false);
 
-    (void)config_.save();
-    statusBar()->showMessage("Engine switched to " + QString::fromStdString(config_.default_engine), 3000);
+    if (sender() == engineSelector_) {
+        (void)config_.save();
+        statusBar()->showMessage("Engine switched to " + QString::fromStdString(config_.default_engine), 3000);
+    }
 }
 
 void MainWindow::onModelChanged(int /*index*/) {
@@ -1035,7 +1039,6 @@ void MainWindow::onShellCommandConfirmed(const QString& command) {
 void MainWindow::updateMemoryUsageLabel() {
     long memMb = 0;
 #if defined(__linux__)
-    malloc_trim(0);
     std::ifstream statm("/proc/self/statm");
     long size, resident, share, text, lib, data, dt;
     if (statm >> size >> resident >> share >> text >> lib >> data >> dt) {

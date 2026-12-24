@@ -38,6 +38,7 @@ public:
     AiWorker(std::shared_ptr<IApiClient> client,
              std::vector<ChatMessage> messages,
              std::string systemPrompt,
+             bool streamOutput = true,
              QObject* parent = nullptr);
 
     void cancel();
@@ -53,6 +54,7 @@ private:
     std::shared_ptr<IApiClient> client_;
     std::vector<ChatMessage> messages_;
     std::string systemPrompt_;
+    bool streamOutput_{true};
     std::atomic<bool> cancelled_{false};
 };
 

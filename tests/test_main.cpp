@@ -743,6 +743,15 @@ void testConversationManagerEdgeCases() {
     CHECK(loaderMgr.currentSession().messages.empty());
     CHECK(std::filesystem::exists(trashDir));
 
+    // Also verify UTF-8 safe auto-title truncation (Devanagari / multi-byte)
+    mgr.newSession("New Conversation");
+    mgr.addMessage(ulwai::Role::User, "नमस्ते दुनिया आज हम आधुनिक C++20 प्रोग्रामिंग सीखेंगे");
+    CHECK(!mgr.currentSession().title.empty());
+    CHECK((static_cast<unsigned char>(mgr.currentSession().title.back()) & 0xC0) != 0x80);
+
+    // Ensure index.json metadata manifest was created cleanly
+    CHECK(std::filesystem::exists(ulwai::platform::getHistoryDirectory() / "index.json"));
+
     std::cout << "[PASS] ConversationManager edge cases passed." << std::endl;
 }
 

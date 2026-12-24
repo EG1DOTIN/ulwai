@@ -28,10 +28,14 @@ using json = nlohmann::json;
 
 HuggingfaceClient::HuggingfaceClient(std::string api_key,
                                      std::string model,
-                                     std::string endpoint)
+                                     std::string endpoint,
+                                     double temperature,
+                                     int max_tokens)
     : api_key_(std::move(api_key)),
       model_(std::move(model)),
-      endpoint_(std::move(endpoint))
+      endpoint_(std::move(endpoint)),
+      temperature_(temperature),
+      max_tokens_(max_tokens)
 {
     if (endpoint_.empty()) {
         endpoint_ = "https://api-inference.huggingface.co/models/";
@@ -59,25 +63,27 @@ std::string HuggingfaceClient::chat(
     if (!fullUrl.empty() && fullUrl.back() != '/') fullUrl += '/';
     fullUrl += model_;
 
-    std::string userPrompt;
-    for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
-        if (it->role == Role::User) {
-            userPrompt = it->content;
-            break;
-        }
-    }
-
     std::string formattedInput;
     if (!system_prompt.empty()) {
-        formattedInput = "System: " + system_prompt + "\n\nUser: " + userPrompt;
-    } else {
-        formattedInput = userPrompt;
+        formattedInput = "System: " + system_prompt + "\n\n";
     }
+    for (const auto& msg : messages) {
+        if (msg.role == Role::User) {
+            formattedInput += "User: " + msg.content + "\n\n";
+        } else if (msg.role == Role::Assistant) {
+            formattedInput += "Assistant: " + msg.content + "\n\n";
+        } else {
+            formattedInput += "System: " + msg.content + "\n\n";
+        }
+    }
+    formattedInput += "Assistant:";
 
     json req;
     req["inputs"] = formattedInput;
-    req["parameters"]["max_new_tokens"] = 512;
-    req["parameters"]["temperature"] = 0.7;
+    if (max_tokens_ > 0) {
+        req["parameters"]["max_new_tokens"] = max_tokens_;
+    }
+    req["parameters"]["temperature"] = temperature_;
 
     std::string payload = req.dump();
     std::string rawResponse;
@@ -92,9 +98,15 @@ std::string HuggingfaceClient::chat(
     curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, payload.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, utils::curlWriteCallback);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &rawResponse);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 60L);
+    net::configureCurlCancellation(curl.get(), cancel_flag_);
 
     CURLcode res = curl_easy_perform(curl.get());
+
+    if (res == CURLE_ABORTED_BY_CALLBACK) {
+        return "";
+    }
 
     if (res != CURLE_OK) {
         std::string err = std::string("Network Error (CURL): ") + curl_easy_strerror(res);
@@ -102,22 +114,31 @@ std::string HuggingfaceClient::chat(
         return err;
     }
 
+    long httpCode = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &httpCode);
+
     std::string result;
     try {
         auto j = json::parse(rawResponse);
-        if (j.is_array() && !j.empty() && j[0].contains("generated_text")) {
+        if (httpCode < 400 && j.is_array() && !j.empty() && j[0].is_object() &&
+            j[0].contains("generated_text") && j[0]["generated_text"].is_string()) {
             result = j[0]["generated_text"].get<std::string>();
-            // If the model echo-repeated the input prompt, remove it
             if (result.starts_with(formattedInput)) {
                 result = result.substr(formattedInput.size());
             }
         } else if (j.is_object() && j.contains("error")) {
-            result = "Hugging Face Error: " + j["error"].dump();
+            result = "Hugging Face Error: " + (j["error"].is_string() ? j["error"].get<std::string>() : j["error"].dump());
+        } else if (httpCode >= 400) {
+            result = "Hugging Face Error: HTTP " + std::to_string(httpCode) + (rawResponse.empty() ? "" : (": " + rawResponse.substr(0, std::min<size_t>(rawResponse.size(), 512))));
         } else {
             result = rawResponse;
         }
     } catch (...) {
-        result = rawResponse;
+        if (httpCode >= 400) {
+            result = "Hugging Face Error: HTTP " + std::to_string(httpCode);
+        } else {
+            result = rawResponse;
+        }
     }
 
     if (onToken) {
