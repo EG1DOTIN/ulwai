@@ -46,7 +46,7 @@ SettingsDialog::SettingsDialog(Config& config, ConversationManager& conversation
 {
     QString ver = QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size()));
     setWindowTitle("ULWAI Assistant Settings v" + ver);
-    resize(640, 620);
+    resize(scalePx(640, config_.font_size), scalePx(620, config_.font_size));
     setStyleSheet(QString::fromStdString(getSettingsDialogStylesheet(config_.font_size)));
     setupUi();
     loadValues();
@@ -177,7 +177,7 @@ void SettingsDialog::setupUi() {
     behaviorLayout->addWidget(new QLabel("Custom Instructions / System Prompt:", behaviorTab));
     systemPromptEdit_ = new QTextEdit(behaviorTab);
     systemPromptEdit_->setPlaceholderText("You are an expert AI assistant...");
-    systemPromptEdit_->setMaximumHeight(120);
+    systemPromptEdit_->setMaximumHeight(scalePx(120, config_.font_size));
     behaviorLayout->addWidget(systemPromptEdit_);
 
     auto* formLayout = new QFormLayout();
@@ -237,6 +237,12 @@ void SettingsDialog::setupUi() {
     });
     connect(zoomResetBtn_, &QPushButton::clicked, this, [this]() {
         fontSizeBox_->setValue(13);
+    });
+    connect(fontSizeBox_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
+        setStyleSheet(QString::fromStdString(getSettingsDialogStylesheet(val)));
+        if (systemPromptEdit_) {
+            systemPromptEdit_->setMaximumHeight(scalePx(120, val));
+        }
     });
 
     zoomRow->addWidget(zoomOutBtn_);

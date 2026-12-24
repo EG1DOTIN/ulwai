@@ -21,6 +21,7 @@
  */
 
 #include "ulwai/ui/SessionSidebar.hpp"
+#include "ulwai/ui/UiStyles.hpp"
 #include "ulwai/Utils.hpp"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -221,8 +222,17 @@ void SessionSidebar::showContextMenu(const QPoint& pos) {
 }
 
 void SessionSidebar::updateFontSize(int size) {
-    QFont f = font();
-    f.setPixelSize(size);
+    int font = std::clamp(size, 9, 32);
+    setMinimumWidth(scalePx(220, font));
+    setMaximumWidth(scalePx(340, font));
+    if (auto* l = layout()) {
+        int mH = scalePx(10, font);
+        int mV = scalePx(12, font);
+        l->setContentsMargins(mH, mV, mH, mV);
+        l->setSpacing(scalePx(10, font));
+    }
+    QFont f = this->font();
+    f.setPixelSize(font);
     setFont(f);
     if (newChatBtn_) newChatBtn_->setFont(f);
     if (sessionList_) sessionList_->setFont(f);

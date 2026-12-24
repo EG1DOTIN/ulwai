@@ -131,6 +131,8 @@ private:
     QPushButton* searchWholeWordBtn_{nullptr};
     QPushButton* searchRegexBtn_{nullptr};
     QLabel* memoryLabel_{nullptr};
+    QLabel* topBarLogo_{nullptr};
+    QPixmap topBarLogoSource_;
     QWidget* topBar_{nullptr};
     QHBoxLayout* topBarLayout_{nullptr};
     QPushButton* aboutBtn_{nullptr};

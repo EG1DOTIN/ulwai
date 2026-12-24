@@ -19,15 +19,29 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <cmath>
 
 namespace ulwai::ui {
 
+/**
+ * @brief Scales a base pixel dimension (designed at 13px font) proportionally to baseFontSize.
+ */
+[[nodiscard]] inline int scalePx(int basePx, int baseFontSize = 13) noexcept {
+    const int font = std::clamp(baseFontSize, 9, 32);
+    return std::max(1, static_cast<int>(std::lround(static_cast<double>(basePx) * (static_cast<double>(font) / 13.0))));
+}
+
 inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
     int font = std::clamp(baseFontSize, 9, 32);
-    int inputFont = font + 1;
-    int padV = std::clamp(font / 2, 4, 12);
-    int padH = std::clamp(font - 2, 8, 18);
-    int smallFont = std::max(9, font - 2);
+    int inputFont = scalePx(14, font);
+    int padV = scalePx(6, font);
+    int padH = scalePx(11, font);
+    int smallFont = std::max(8, scalePx(11, font));
+    int badgeFont = std::max(8, scalePx(12, font));
+    int logoFont = scalePx(18, font);
+    int radiusSm = scalePx(6, font);
+    int radiusMd = scalePx(8, font);
+    int radiusLg = scalePx(12, font);
     std::ostringstream ss;
     ss << R"(
         QMainWindow {
@@ -38,6 +52,94 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             font-family: "Noto Sans Devanagari", "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "DejaVu Sans", "Liberation Sans", "Helvetica Neue", Arial, sans-serif;
             font-size: )" << font << R"(px;
             color: #ececec;
+        }
+        #topBar {
+            background-color: #171717;
+            border-bottom: 1px solid #303030;
+            padding: )" << scalePx(4, font) << "px " << scalePx(12, font) << R"(px;
+        }
+        QLabel#topBarLogo {
+            font-size: )" << logoFont << R"(px;
+            font-weight: bold;
+        }
+        QLabel#memoryBadge {
+            color: #10a37f;
+            font-weight: bold;
+            font-size: )" << badgeFont << R"(px;
+            background: #222;
+            border-radius: )" << scalePx(4, font) << R"(px;
+            padding: )" << scalePx(2, font) << "px " << scalePx(8, font) << R"(px;
+            border: 1px solid #10a37f;
+        }
+        QLabel#memoryBadge[level="warn"] {
+            color: #f59e0b;
+            border: 1px solid #f59e0b;
+        }
+        QLabel#memoryBadge[level="crit"] {
+            color: #ef4444;
+            border: 1px solid #ef4444;
+        }
+        QLabel#attachmentLabel {
+            color: #38bdf8;
+            font-weight: bold;
+            font-size: )" << font << R"(px;
+        }
+        QPushButton#aboutTopBtn {
+            background-color: #202024;
+            color: #a1a1aa;
+            border: 1px solid #383840;
+            border-radius: )" << radiusSm << R"(px;
+            padding: )" << scalePx(3, font) << "px " << scalePx(10, font) << R"(px;
+            font-size: )" << badgeFont << R"(px;
+            font-weight: 500;
+        }
+        QPushButton#aboutTopBtn:hover {
+            background-color: #2d2d34;
+            color: #ffffff;
+            border: 1px solid #10a37f;
+        }
+        QPushButton#updateBannerBtn {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
+            color: #ffffff;
+            font-weight: bold;
+            font-size: )" << badgeFont << R"(px;
+            border-radius: )" << radiusSm << R"(px;
+            padding: )" << scalePx(4, font) << "px " << scalePx(12, font) << R"(px;
+            border: 1px solid #34d399;
+        }
+        QPushButton#updateBannerBtn:hover {
+            background: #10b981;
+        }
+        QPushButton#searchBtn {
+            background-color: #242427;
+            color: #d4d4d8;
+            border: 1px solid #3f3f46;
+            border-radius: )" << radiusSm << R"(px;
+            padding: 0px;
+            font-size: )" << font << R"(px;
+        }
+        QPushButton#searchBtn:hover {
+            background-color: #333338;
+            border: 1px solid #10b981;
+        }
+        QPushButton#searchCaseBtn, QPushButton#searchWholeWordBtn, QPushButton#searchRegexBtn {
+            background-color: #202023;
+            color: #a1a1aa;
+            border: 1px solid #38383e;
+            border-radius: )" << radiusSm << R"(px;
+            padding: 0px;
+            font-size: )" << smallFont << R"(px;
+            font-weight: bold;
+        }
+        QPushButton#searchCaseBtn:hover, QPushButton#searchWholeWordBtn:hover, QPushButton#searchRegexBtn:hover {
+            background-color: #2d2d33;
+            color: #ffffff;
+            border: 1px solid #52525b;
+        }
+        QPushButton#searchCaseBtn:checked, QPushButton#searchWholeWordBtn:checked, QPushButton#searchRegexBtn:checked {
+            background-color: #064e3b;
+            color: #34d399;
+            border: 1px solid #10b981;
         }
         QSplitter::handle {
             background-color: #2b2b2b;
@@ -59,7 +161,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: #242424;
             color: #ececec;
             border: 1px solid #383838;
-            border-radius: 8px;
+            border-radius: )" << radiusMd << R"(px;
             padding: )" << padV << "px " << padH << R"(px;
             font-weight: 600;
             font-size: )" << font << R"(px;
@@ -77,7 +179,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: transparent;
             border: none;
             outline: none;
-            padding: 4px;
+            padding: )" << scalePx(4, font) << R"(px;
             font-size: )" << font << R"(px;
         }
         QListWidget#sessionList:focus {
@@ -85,7 +187,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         }
         QListWidget#sessionList::item {
             padding: )" << padV << "px " << padH << R"(px;
-            border-radius: 6px;
+            border-radius: )" << radiusSm << R"(px;
             margin-bottom: 2px;
             color: #b4b4b4;
             outline: none;
@@ -106,8 +208,8 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         QLineEdit#titleSearchInput {
             background-color: #1c1c1f;
             border: 1px solid #38383f;
-            border-radius: 6px;
-            padding: 4px 8px;
+            border-radius: )" << radiusSm << R"(px;
+            padding: )" << scalePx(4, font) << "px " << scalePx(8, font) << R"(px;
             color: #ececec;
             font-size: )" << font << R"(px;
             selection-background-color: #10a37f;
@@ -121,7 +223,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         QTextBrowser#chatBrowser {
             background-color: #171717;
             border: none;
-            padding: 16px;
+            padding: )" << scalePx(16, font) << R"(px;
             selection-background-color: #264f78;
             selection-color: #ffffff;
             outline: none;
@@ -133,13 +235,13 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         #inputContainer {
             background-color: #171717;
             border-top: 1px solid #282828;
-            padding: 12px 16px;
+            padding: )" << scalePx(12, font) << "px " << scalePx(16, font) << R"(px;
         }
         QTextEdit#promptInput {
             background-color: #242424;
             border: 1px solid #383838;
-            border-radius: 12px;
-            padding: 10px 14px;
+            border-radius: )" << radiusLg << R"(px;
+            padding: )" << scalePx(10, font) << "px " << scalePx(14, font) << R"(px;
             color: #ffffff;
             font-size: )" << inputFont << R"(px;
             selection-background-color: #264f78;
@@ -153,8 +255,8 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: #10a37f;
             color: #ffffff;
             border: none;
-            border-radius: 8px;
-            padding: 8px 16px;
+            border-radius: )" << radiusMd << R"(px;
+            padding: )" << scalePx(8, font) << "px " << scalePx(16, font) << R"(px;
             font-weight: 600;
             font-size: )" << font << R"(px;
             outline: none;
@@ -170,8 +272,8 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: #ef4444;
             color: #ffffff;
             border: none;
-            border-radius: 8px;
-            padding: 8px 16px;
+            border-radius: )" << radiusMd << R"(px;
+            padding: )" << scalePx(8, font) << "px " << scalePx(16, font) << R"(px;
             font-weight: 600;
             font-size: )" << font << R"(px;
             outline: none;
@@ -183,8 +285,8 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: transparent;
             color: #b4b4b4;
             border: 1px solid #383838;
-            border-radius: 6px;
-            padding: 6px 10px;
+            border-radius: )" << radiusSm << R"(px;
+            padding: )" << scalePx(6, font) << "px " << scalePx(10, font) << R"(px;
             font-size: )" << font << R"(px;
             outline: none;
         }
@@ -195,8 +297,8 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         QComboBox {
             background-color: #262626;
             border: 1px solid #383838;
-            border-radius: 6px;
-            padding: 6px 12px;
+            border-radius: )" << radiusSm << R"(px;
+            padding: )" << scalePx(6, font) << "px " << scalePx(12, font) << R"(px;
             color: #ffffff;
             font-size: )" << font << R"(px;
             outline: none;
@@ -216,7 +318,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         /* Mode Pills */
         QRadioButton {
             color: #b4b4b4;
-            spacing: 6px;
+            spacing: )" << scalePx(6, font) << R"(px;
             font-size: )" << font << R"(px;
             outline: none;
         }
@@ -238,9 +340,12 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
 }
 
 inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
-    int font = std::clamp(baseFontSize, 12, 24);
+    int font = std::clamp(baseFontSize, 9, 32);
     int inputFont = font;
-    int titleFont = font + 1;
+    int titleFont = scalePx(14, font);
+    int padV = scalePx(8, font);
+    int padH = scalePx(16, font);
+    int radius = scalePx(6, font);
 
     std::ostringstream ss;
     ss << R"(
@@ -403,8 +508,8 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
             background-color: #27272a;
             color: #ffffff;
             border: 1px solid #4b5563;
-            border-radius: 6px;
-            padding: 8px 16px;
+            border-radius: )" << radius << R"(px;
+            padding: )" << padV << "px " << padH << R"(px;
             font-size: )" << font << R"(px;
             font-weight: 500;
             outline: none;
