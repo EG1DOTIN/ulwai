@@ -11,6 +11,7 @@
 #include <vector>
 #include <filesystem>
 #include <iosfwd>
+#include <atomic>
 
 namespace ulwai::utils {
 
@@ -31,7 +32,12 @@ void escapeHtmlToStream(std::ostream& out, std::string_view text);
 [[nodiscard]] size_t parseCopyBlockIndex(std::string_view url, bool& ok);
 [[nodiscard]] std::vector<CodeBlock> extractCodeBlocks(std::string_view text);
 [[nodiscard]] std::string markdownToHtml(std::string_view markdown, size_t start_code_index = 0, std::vector<CodeBlock>* outBlocks = nullptr, bool isCodeOnly = false);
-[[nodiscard]] std::string readFileContents(const std::filesystem::path& path);
+inline constexpr size_t kDefaultMaxFileReadBytes = 16ULL * 1024ULL * 1024ULL; // 16 MB safety cap
+
+[[nodiscard]] std::string readFileContents(
+    const std::filesystem::path& path,
+    size_t maxBytes = kDefaultMaxFileReadBytes,
+    bool* outOk = nullptr);
 [[nodiscard]] std::string getCurrentTimestampIso();
 [[nodiscard]] std::string getCurrentTimeReadable();
 
@@ -71,6 +77,6 @@ size_t curlWriteCallback(void* contents, size_t size, size_t nmemb, void* userp)
  * @param timeoutSeconds Connection and transfer timeout in seconds (default: 5s).
  * @return UpdateCheckResult with status, version strings, and release URL.
  */
-[[nodiscard]] UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds = 5);
+[[nodiscard]] UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds = 5, const std::atomic<bool>* cancelFlag = nullptr);
 
 } // namespace ulwai::utils

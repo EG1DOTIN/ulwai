@@ -114,14 +114,16 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
 
         if (msg.is_shell_command) {
             std::string cmd = utils::stripShellMarkdown(msg.content);
+            size_t cmdIdx = currentShellCommands_.size();
+            currentShellCommands_.push_back(cmd);
             html.append("<table class='shell-box' width='100%' cellpadding='0' cellspacing='0'>");
             html.append("<tr><td class='shell-cell'>");
             html.append("<div class='shell-title'>⚡ Generated Shell Command</div>");
             html.append("<div class='shell-cmd'>" + QString::fromStdString(utils::escapeHtml(cmd)) + "</div>");
             html.append("<div style='margin-top: 8px;'>");
-            html.append("<a href='shell-exec://" + QString::fromStdString(utils::urlEncode(cmd)) +
+            html.append("<a href='shell-exec://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #10a37f; margin-right: 12px;'>[▶ Execute]</a>");
-            html.append("<a href='shell-copy://" + QString::fromStdString(utils::urlEncode(cmd)) +
+            html.append("<a href='shell-copy://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #38bdf8;'>[📋 Copy Command]</a>");
             html.append("</div>");
 
@@ -142,6 +144,7 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
 
 void ChatBubbleView::renderFromCache() {
     currentCodeBlocks_.clear();
+    currentShellCommands_.clear();
 
     QString html;
     html.append("<html><head></head><body>");
@@ -291,16 +294,22 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
     if (scheme == "http" || scheme == "https") {
         QDesktopServices::openUrl(link);
     } else if (scheme == "shell-exec") {
-        emit shellCommandConfirmed(link.toString().mid(13)); // strip 'shell-exec://'
-    } else if (scheme == "shell-copy") {
-        QString raw = link.toString().mid(13); // strip 'shell-copy://'
-        QString cmd = QUrl::fromPercentEncoding(raw.toUtf8());
-        auto* cb = QApplication::clipboard();
-        if (cb) {
-            cb->setText(cmd, QClipboard::Clipboard);
-            cb->setText(cmd, QClipboard::Selection);
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            emit shellCommandConfirmed(QString::fromStdString(currentShellCommands_[idx]));
         }
-        QToolTip::showText(QCursor::pos(), "✔ Copied shell command to clipboard!", this, QRect(), 2000);
+    } else if (scheme == "shell-copy") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            QString cmd = QString::fromStdString(currentShellCommands_[idx]);
+            auto* cb = QApplication::clipboard();
+            if (cb) {
+                cb->setText(cmd, QClipboard::Clipboard);
+            }
+            QToolTip::showText(QCursor::pos(), "✔ Copied shell command to clipboard!", this, QRect(), 2000);
+        }
     } else if (scheme == "copy" || scheme == "copy-code") {
         bool ok = false;
         size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
@@ -309,7 +318,6 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
             auto* cb = QApplication::clipboard();
             if (cb) {
                 cb->setText(code, QClipboard::Clipboard);
-                cb->setText(code, QClipboard::Selection);
             }
             QToolTip::showText(QCursor::pos(), "✔ Copied code to clipboard!", this, QRect(), 2500);
             emit codeCopied(code);

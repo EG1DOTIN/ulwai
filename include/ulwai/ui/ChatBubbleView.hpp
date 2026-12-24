@@ -60,6 +60,7 @@ private:
     int fontSize_{13};
     bool sortLatestFirst_{false}; // Default: Chronological (User prompt first, then AI response, like ChatGPT/Gemini)
     std::vector<CodeBlock> currentCodeBlocks_;
+    std::vector<std::string> currentShellCommands_;
     bool isStreaming_{false};
     QString streamingBuffer_;
     std::string activeSessionId_;

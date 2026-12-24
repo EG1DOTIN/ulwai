@@ -41,6 +41,8 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
+#include <climits>
+#include <ctime>
 
 namespace ulwai::utils {
 
@@ -463,21 +465,50 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
 size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     ok = false;
     std::string s(url);
+    bool knownScheme = false;
 
     if (s.starts_with("copy://")) {
         s = s.substr(7);
+        knownScheme = true;
     } else if (s.starts_with("copy:")) {
         s = s.substr(5);
+        knownScheme = true;
     } else if (s.starts_with("copy-code://")) {
         s = s.substr(12);
+        knownScheme = true;
     } else if (s.starts_with("copy-code:")) {
         s = s.substr(10);
+        knownScheme = true;
+    } else if (s.starts_with("shell-exec://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-copy://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    }
+
+    if (!knownScheme) {
+        return 0;
     }
 
     while (!s.empty() && s.front() == '/') s.erase(s.begin());
 
     auto slashPos = s.find('/');
     std::string hostPart = (slashPos != std::string::npos) ? s.substr(0, slashPos) : s;
+
+    auto safeParseULL = [](const std::string& str, size_t& out) noexcept -> bool {
+        if (str.empty()) return false;
+        for (char c : str) {
+            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+        }
+        try {
+            unsigned long long val = std::stoull(str);
+            out = static_cast<size_t>(val);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
 
     // Check if hostPart is an IPv4 dotted quad string (e.g. QUrl turning copy://0 into 0.0.0.0)
     std::stringstream ss(hostPart);
@@ -486,13 +517,9 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     bool allOctetsOk = true;
     while (std::getline(ss, seg, '.')) {
         if (seg.empty() || seg.size() > 3) { allOctetsOk = false; break; }
-        for (char c : seg) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) { allOctetsOk = false; break; }
-        }
-        if (!allOctetsOk) break;
-        unsigned int val = static_cast<unsigned int>(std::stoul(seg));
-        if (val > 255) { allOctetsOk = false; break; }
-        octets.push_back(val);
+        size_t val = 0;
+        if (!safeParseULL(seg, val) || val > 255) { allOctetsOk = false; break; }
+        octets.push_back(static_cast<unsigned int>(val));
     }
     if (allOctetsOk && octets.size() == 4) {
         ok = true;
@@ -506,28 +533,18 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     if (slashPos != std::string::npos) {
         std::string pathPart = s.substr(slashPos + 1);
         while (!pathPart.empty() && pathPart.front() == '/') pathPart.erase(pathPart.begin());
-        if (!pathPart.empty()) {
-            bool allDigits = true;
-            for (char c : pathPart) {
-                if (!std::isdigit(static_cast<unsigned char>(c))) { allDigits = false; break; }
-            }
-            if (allDigits) {
-                ok = true;
-                return std::stoull(pathPart);
-            }
+        size_t val = 0;
+        if (safeParseULL(pathPart, val)) {
+            ok = true;
+            return val;
         }
     }
 
     // Direct number e.g. "0" or "10"
-    if (!hostPart.empty()) {
-        bool allDigits = true;
-        for (char c : hostPart) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) { allDigits = false; break; }
-        }
-        if (allDigits) {
-            ok = true;
-            return std::stoull(hostPart);
-        }
+    size_t directVal = 0;
+    if (safeParseULL(hostPart, directVal)) {
+        ok = true;
+        return directVal;
     }
 
     // Fallback: extract trailing digits from entire string
@@ -539,9 +556,10 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
             break;
         }
     }
-    if (!tail.empty()) {
+    size_t tailVal = 0;
+    if (safeParseULL(tail, tailVal)) {
         ok = true;
-        return std::stoull(tail);
+        return tailVal;
     }
 
     return 0;
@@ -752,6 +770,26 @@ static int on_leave_block(MD_BLOCKTYPE type, void* detail, void* userdata) {
     return 0;
 }
 
+static bool isSafeUrlScheme(std::string_view url) noexcept {
+    while (!url.empty() && std::isspace(static_cast<unsigned char>(url.front()))) {
+        url.remove_prefix(1);
+    }
+    auto colon = url.find(':');
+    if (colon == std::string_view::npos) {
+        return true; // Relative URL or fragment
+    }
+    // Check if slash/query/fragment appears before colon (relative path containing ':')
+    auto slash = url.find_first_of("/?#");
+    if (slash != std::string_view::npos && slash < colon) {
+        return true;
+    }
+    std::string scheme(url.substr(0, colon));
+    for (char& c : scheme) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return scheme == "http" || scheme == "https" || scheme == "mailto" ||
+           scheme == "copy" || scheme == "copy-code" ||
+           scheme == "shell-exec" || scheme == "shell-copy";
+}
+
 static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
     auto* ctx = static_cast<MdRendererContext*>(userdata);
 
@@ -766,7 +804,12 @@ static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
             auto* a = static_cast<MD_SPAN_A_DETAIL*>(detail);
             ctx->html << "<a href=\"";
             if (a && a->href.text && a->href.size > 0) {
-                escapeHtmlToStream(ctx->html, std::string_view(a->href.text, a->href.size));
+                std::string_view href(a->href.text, a->href.size);
+                if (isSafeUrlScheme(href)) {
+                    escapeHtmlToStream(ctx->html, href);
+                } else {
+                    ctx->html << "#";
+                }
             }
             ctx->html << "\" style=\"color: #38bdf8; text-decoration: underline;\">";
             break;
@@ -775,7 +818,10 @@ static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
             auto* img = static_cast<MD_SPAN_IMG_DETAIL*>(detail);
             ctx->html << "<img src=\"";
             if (img && img->src.text && img->src.size > 0) {
-                escapeHtmlToStream(ctx->html, std::string_view(img->src.text, img->src.size));
+                std::string_view src(img->src.text, img->src.size);
+                if (isSafeUrlScheme(src)) {
+                    escapeHtmlToStream(ctx->html, src);
+                }
             }
             ctx->html << "\" alt=\"";
             break;
@@ -920,28 +966,56 @@ std::string markdownToHtml(std::string_view markdown, size_t start_code_index, s
     return ctx.html.str();
 }
 
-std::string readFileContents(const std::filesystem::path& path) {
+std::string readFileContents(const std::filesystem::path& path, size_t maxBytes, bool* outOk) {
+    if (outOk) *outOk = false;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec || !std::filesystem::is_regular_file(path, ec) || ec) {
+        return "";
+    }
+    auto fileSize = std::filesystem::file_size(path, ec);
+    if (ec || (maxBytes > 0 && fileSize > maxBytes)) {
+        return "";
+    }
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         return "";
     }
-    return std::string((std::istreambuf_iterator<char>(file)),
-                        std::istreambuf_iterator<char>());
+    std::string content;
+    content.reserve(static_cast<size_t>(fileSize));
+    content.assign((std::istreambuf_iterator<char>(file)),
+                    std::istreambuf_iterator<char>());
+    if (file.bad()) {
+        return "";
+    }
+    if (outOk) *outOk = true;
+    return content;
 }
 
 std::string getCurrentTimestampIso() {
     auto now = std::chrono::system_clock::now();
-    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    if (gmtime_s(&tm_buf, &in_time_t) != 0) return "";
+#else
+    if (!gmtime_r(&in_time_t, &tm_buf)) return "";
+#endif
     std::stringstream ss;
-    ss << std::put_time(std::gmtime(&in_time_t), "%Y-%m-%dT%H:%M:%SZ");
+    ss << std::put_time(&tm_buf, "%Y-%m-%dT%H:%M:%SZ");
     return ss.str();
 }
 
 std::string getCurrentTimeReadable() {
     auto now = std::chrono::system_clock::now();
-    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    if (localtime_s(&tm_buf, &in_time_t) != 0) return "";
+#else
+    if (!localtime_r(&in_time_t, &tm_buf)) return "";
+#endif
     std::stringstream ss;
-    ss << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S");
+    ss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S");
     return ss.str();
 }
 
@@ -1048,7 +1122,12 @@ std::tuple<int, int, int> parseSemver(std::string_view sv) noexcept {
 
     for (char c : sv) {
         if (c >= '0' && c <= '9') {
-            currentVal = currentVal * 10 + (c - '0');
+            int digit = c - '0';
+            if (currentVal > (INT_MAX - digit) / 10) {
+                currentVal = INT_MAX;
+            } else {
+                currentVal = currentVal * 10 + digit;
+            }
             inNumber = true;
         } else if (c == '.') {
             if (partIdx < 3) {
@@ -1083,7 +1162,7 @@ bool isNewerVersion(std::string_view currentVersion, std::string_view candidateV
     return compareSemanticVersions(currentVersion, candidateVersion) < 0;
 }
 
-UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds) {
+UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds, const std::atomic<bool>* cancelFlag) {
     UpdateCheckResult result;
     result.current_version = std::string(ulwai::getVersion());
     result.release_url = "https://github.com/EG1DOTIN/ulwai/releases/latest";
@@ -1105,6 +1184,7 @@ UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds) {
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    ulwai::net::configureCurlCancellation(curl.get(), cancelFlag);
     curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "ULWAI-Agent/2.0.0");
 
     CURLcode res = curl_easy_perform(curl.get());

@@ -26,9 +26,13 @@
 #include "ulwai/ConversationManager.hpp"
 #include "ulwai/cli/CliRunner.hpp"
 #include "ulwai/Logger.hpp"
+#include "ulwai/CurlRaii.hpp"
 
 int main(int argc, char* argv[]) {
-    // 0. Initialize logging and crash handlers
+    // 0. Initialize libcurl globally on main thread
+    ulwai::net::CurlGlobalGuard curlGuard;
+
+    // 1. Initialize logging and crash handlers
     ulwai::initLogging();
     ulwai::installCrashHandler();
 

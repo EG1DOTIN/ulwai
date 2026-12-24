@@ -393,8 +393,15 @@ void testUtilsEdgeCases() {
     CHECK(ulwai::utils::parseCopyBlockIndex("copy://block/5", copyOk) == 5 && copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("copy-code://block/99", copyOk) == 99 && copyOk);
 
-    // Invalid scheme or empty
+    // Invalid scheme, huge overflow, or empty
     CHECK(ulwai::utils::parseCopyBlockIndex("invalid://foo", copyOk) == 0 && !copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("invalid://foo123", copyOk) == 0 && !copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("copy://999999999999999999999999999999", copyOk) == 0 && !copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("shell-exec://7", copyOk) == 7 && copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("shell-copy://12", copyOk) == 12 && copyOk);
+    // Unsafe URL schemes in markdown links/images must be neutralized
+    std::string xssLinkHtml = ulwai::utils::markdownToHtml("[click](javascript:alert(1)) ![img](javascript:alert(2))");
+    CHECK(xssLinkHtml.find("javascript:") == std::string::npos);
     (void)copyOk;
 
     // 14. Title Search and Filtering Edge Cases (matchesTitle)
@@ -600,8 +607,10 @@ void testConversationManagerEdgeCases() {
 
     // Delete the secondary session
     CHECK(loaderMgr.deleteSession(secondId));
-    // Deleting a non-existent session should safely return false without crashing
+    // Deleting a non-existent session or path-traversal ID should safely return false without crashing
     CHECK(!loaderMgr.deleteSession("non_existent_session_id_12345"));
+    CHECK(!loaderMgr.deleteSession("../../etc/passwd"));
+    CHECK(!loaderMgr.loadSession("../secret"));
 
     // 8. Export All Conversations JSON (ChatGPT & LibreChat universal export)
     std::string exportedAllJson = loaderMgr.exportAllConversationsJson();
@@ -916,6 +925,21 @@ void testSemanticVersionAndUpdates() {
     CHECK(ulwai::utils::isNewerVersion("2.0.0", "2.0.0") == false);
     CHECK(ulwai::utils::isNewerVersion("2.1.0", "2.0.9") == false);
     CHECK(ulwai::utils::isNewerVersion("3.0.0", "2.9.9") == false);
+
+    // Very large version segments must not overflow or crash
+    CHECK(ulwai::utils::compareSemanticVersions("99999999999999999999.0.0", "2.0.0") == 1);
+
+    // readFileContents maxBytes cap and outOk empty-file distinction
+    std::filesystem::path emptyFile = ulwai::platform::getConfigDirectory() / "test_scratch" / "empty.txt";
+    {
+        std::ofstream out(emptyFile);
+    }
+    bool readOk = false;
+    std::string emptyData = ulwai::utils::readFileContents(emptyFile, ulwai::utils::kDefaultMaxFileReadBytes, &readOk);
+    CHECK(readOk && emptyData.empty());
+    bool tooBigOk = true;
+    std::string capped = ulwai::utils::readFileContents(emptyFile.parent_path() / "test_file.txt", 4, &tooBigOk);
+    CHECK(!tooBigOk && capped.empty());
 
     // Online update check smoke test is opt-in so offline CI/unit runs stay deterministic
     const char* runNet = std::getenv("ULWAI_RUN_NETWORK_TESTS");

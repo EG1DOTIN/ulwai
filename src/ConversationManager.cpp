@@ -43,11 +43,55 @@
 #include <sstream>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iomanip>
+#include <random>
 
 namespace ulwai {
 
 using json = nlohmann::json;
+
+namespace {
+
+bool isSafeSessionId(std::string_view id) noexcept {
+    if (id.empty() || id.size() > 128) return false;
+    if (id == "." || id == "..") return false;
+    if (id.find("..") != std::string_view::npos) return false;
+    for (char c : id) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (!((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') ||
+              (uc >= '0' && uc <= '9') || uc == '_' || uc == '-' || uc == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string sanitizeSessionId(std::string_view raw) {
+    std::string out;
+    out.reserve(std::min<size_t>(raw.size(), 120));
+    for (char c : raw) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if ((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') ||
+            (uc >= '0' && uc <= '9') || uc == '_' || uc == '-' || uc == '.') {
+            out.push_back(c);
+        } else {
+            out.push_back('_');
+        }
+        if (out.size() >= 120) break;
+    }
+    // Strip any traversal sequences
+    size_t pos = 0;
+    while ((pos = out.find("..", pos)) != std::string::npos) {
+        out.replace(pos, 2, "__");
+    }
+    if (out.empty() || out == ".") {
+        return "session";
+    }
+    return out;
+}
+
+} // namespace
 
 ConversationManager::ConversationManager(Config& config)
     : config_(config), history_dir_(platform::getHistoryDirectory())
@@ -220,8 +264,10 @@ bool ConversationManager::saveCurrentSession() {
 
 bool ConversationManager::loadSession(const std::string& sessionId) {
     invalidateCache();
+    if (!isSafeSessionId(sessionId)) return false;
     std::filesystem::path filePath = history_dir_ / (sessionId + ".json");
-    if (!std::filesystem::exists(filePath)) return false;
+    std::error_code ec;
+    if (!std::filesystem::exists(filePath, ec) || ec) return false;
 
     std::ifstream in(filePath);
     if (!in.is_open()) return false;
@@ -276,7 +322,7 @@ bool ConversationManager::loadSession(const std::string& sessionId) {
 
 bool ConversationManager::deleteSession(const std::string& sessionId) {
     invalidateCache();
-    if (sessionId.empty()) return false;
+    if (!isSafeSessionId(sessionId)) return false;
     std::filesystem::path filePath = history_dir_ / (sessionId + ".json");
     std::error_code ec;
     const bool exists = std::filesystem::exists(filePath, ec) && !ec;
@@ -410,14 +456,15 @@ std::string ConversationManager::exportToHtml() const {
           "</style></head><body>";
 
     ss << "<h1>" << utils::escapeHtml(session_.title) << "</h1>";
-    ss << "<p><em>Created: " << session_.created_at << " | Engine: " << session_.engine << "</em></p><hr/>";
+    ss << "<p><em>Created: " << utils::escapeHtml(session_.created_at)
+       << " | Engine: " << utils::escapeHtml(session_.engine) << "</em></p><hr/>";
 
     for (const auto& m : session_.messages) {
         std::string roleClass = (m.role == Role::User) ? "user" : "assistant";
         std::string roleLabel = (m.role == Role::User) ? "User" : "Assistant";
 
         ss << "<div class=\"msg " << roleClass << "\">";
-        ss << "<div class=\"author\">" << roleLabel << " • " << m.timestamp << "</div>";
+        ss << "<div class=\"author\">" << roleLabel << " • " << utils::escapeHtml(m.timestamp) << "</div>";
         ss << utils::markdownToHtml(m.content);
         if (m.is_shell_command && !m.shell_command_output.empty()) {
             ss << "<pre><code>" << utils::escapeHtml(m.shell_command_output) << "</code></pre>";
@@ -539,12 +586,15 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
             if (v.is_string()) return v.get<std::string>();
             if (v.is_number()) {
                 double ct = v.get<double>();
+                if (!std::isfinite(ct) || ct < 0.0 || ct > 4102444800.0) { // <= year 2100
+                    return "";
+                }
                 time_t t = static_cast<time_t>(ct);
                 struct tm tm_buf{};
 #if defined(_WIN32)
-                localtime_s(&tm_buf, &t);
+                if (localtime_s(&tm_buf, &t) != 0) return "";
 #else
-                localtime_r(&t, &tm_buf);
+                if (!localtime_r(&t, &tm_buf)) return "";
 #endif
                 char buf[64];
                 strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
@@ -565,7 +615,7 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
             ss << "session_import_" << in_time_t << "_" << importedCount;
             rawId = ss.str();
         } else {
-            rawId = "import_" + rawId;
+            rawId = "import_" + sanitizeSessionId(rawId);
         }
 
         imported.id = rawId;
@@ -664,7 +714,8 @@ size_t ConversationManager::importConversationsJson(const std::string& jsonConte
         else if (conv.contains("messages") && conv["messages"].is_array()) {
             for (const auto& item : conv["messages"]) {
                 std::string roleStr = item.value("role", item.value("sender", "user"));
-                std::transform(roleStr.begin(), roleStr.end(), roleStr.begin(), ::tolower);
+                std::transform(roleStr.begin(), roleStr.end(), roleStr.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 if (roleStr == "system") continue;
 
                 std::string text;

@@ -56,6 +56,20 @@ private:
     std::atomic<bool> cancelled_{false};
 };
 
+class UpdateCheckWorker : public QThread {
+    Q_OBJECT
+public:
+    explicit UpdateCheckWorker(long timeoutSeconds, QObject* parent = nullptr);
+    void cancel() noexcept { cancelled_.store(true, std::memory_order_relaxed); }
+signals:
+    void checkFinished(const ulwai::UpdateCheckResult& result);
+protected:
+    void run() override;
+private:
+    long timeoutSeconds_;
+    std::atomic<bool> cancelled_{false};
+};
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
@@ -127,9 +141,11 @@ private:
     std::string attachedFileContent_;
 
     AiWorker* currentWorker_{nullptr};
+    AgentMode activeRequestMode_{AgentMode::Chat};
     std::string accumulatedStreamText_;
     bool isGenerating_{false};
     int zoomDeltaAccumulator_{0};
+    UpdateCheckWorker* updateWorker_{nullptr};
 
     void setupUi();
     void refreshActiveSessionView();

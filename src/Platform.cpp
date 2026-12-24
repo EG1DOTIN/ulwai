@@ -41,11 +41,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #else
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <pwd.h>
+#include <fcntl.h>
 #endif
 
 namespace ulwai::platform {
@@ -138,13 +140,21 @@ void copyToClipboard(const std::string& text) {
 #if defined(_WIN32)
     if (!OpenClipboard(nullptr)) return;
     EmptyClipboard();
-    HGLOBAL hGlob = GlobalAlloc(GMEM_MOVEABLE, text.size() + 1);
-    if (hGlob) {
-        void* pGlob = GlobalLock(hGlob);
-        if (pGlob) {
-            std::memcpy(pGlob, text.c_str(), text.size() + 1);
-            GlobalUnlock(hGlob);
-            SetClipboardData(CF_TEXT, hGlob);
+    int wideLen = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (wideLen > 0) {
+        HGLOBAL hGlob = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wideLen + 1) * sizeof(wchar_t));
+        if (hGlob) {
+            auto* pGlob = static_cast<wchar_t*>(GlobalLock(hGlob));
+            if (pGlob) {
+                MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), pGlob, wideLen);
+                pGlob[wideLen] = L'\0';
+                GlobalUnlock(hGlob);
+                if (!SetClipboardData(CF_UNICODETEXT, hGlob)) {
+                    GlobalFree(hGlob);
+                }
+            } else {
+                GlobalFree(hGlob);
+            }
         }
     }
     CloseClipboard();
@@ -164,24 +174,70 @@ void copyToClipboard(const std::string& text) {
 #endif
 }
 
+#if !defined(_WIN32)
+namespace {
+bool spawnAndWait(std::vector<std::string> args) {
+    if (args.empty()) return false;
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) {
+        argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        int devNull = open("/dev/null", O_WRONLY);
+        if (devNull >= 0) {
+            dup2(devNull, STDERR_FILENO);
+            close(devNull);
+        }
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+} // namespace
+#endif
+
 void openFileInDefaultEditor(const std::filesystem::path& path) {
-    std::string p = path.string();
 #if defined(_WIN32)
-    std::string cmd = "notepad \"" + p + "\"";
+    std::wstring wp = path.wstring();
+    ShellExecuteW(nullptr, L"open", L"notepad.exe", wp.c_str(), nullptr, SW_SHOWNORMAL);
 #elif defined(__APPLE__)
-    std::string cmd = "open -t \"" + p + "\"";
+    (void)spawnAndWait({"open", "-t", path.string()});
 #else
     const char* visual = std::getenv("VISUAL");
     const char* editor = std::getenv("EDITOR");
-    std::string ed = visual ? visual : (editor ? editor : "");
-    std::string cmd;
+    std::string ed = (visual && *visual != '\0') ? visual : ((editor && *editor != '\0') ? editor : "");
+    std::string p = path.string();
+
     if (!ed.empty()) {
-        cmd = ed + " \"" + p + "\"";
-    } else {
-        cmd = "xdg-open \"" + p + "\" 2>/dev/null || nano \"" + p + "\" 2>/dev/null || vim \"" + p + "\" 2>/dev/null || vi \"" + p + "\"";
+        // Split editor string on spaces (e.g., "code --wait") without invoking a shell
+        std::vector<std::string> args;
+        size_t pos = 0;
+        while (pos < ed.size()) {
+            size_t start = ed.find_first_not_of(" \t", pos);
+            if (start == std::string::npos) break;
+            size_t end = ed.find_first_of(" \t", start);
+            args.push_back(ed.substr(start, end == std::string::npos ? ed.size() - start : end - start));
+            pos = (end == std::string::npos) ? ed.size() : end;
+        }
+        if (!args.empty()) {
+            args.push_back(p);
+            (void)spawnAndWait(std::move(args));
+            return;
+        }
     }
+
+    if (spawnAndWait({"xdg-open", p})) return;
+    if (spawnAndWait({"nano", p})) return;
+    if (spawnAndWait({"vim", p})) return;
+    (void)spawnAndWait({"vi", p});
 #endif
-    (void)std::system(cmd.c_str());
 }
 
 void initConsole() {

@@ -102,9 +102,18 @@ void AiWorker::cancel() {
 
 void AiWorker::run() {
     if (!client_) {
-        emit finished("", "Client not initialized");
+        if (!cancelled_) {
+            emit finished("", "Client not initialized");
+        }
         return;
     }
+
+    struct CancelFlagReset {
+        IApiClient* c;
+        ~CancelFlagReset() { if (c) c->setCancelFlag(nullptr); }
+    } resetGuard{client_.get()};
+
+    client_->setCancelFlag(&cancelled_);
 
     auto onToken = [this](std::string_view token) {
         if (!cancelled_) {
@@ -118,7 +127,20 @@ void AiWorker::run() {
             emit finished(QString::fromStdString(full), "");
         }
     } catch (const std::exception& e) {
-        emit finished("", QString::fromStdString(e.what()));
+        if (!cancelled_) {
+            emit finished("", QString::fromStdString(e.what()));
+        }
+    }
+}
+
+// ─── UpdateCheckWorker ────────────────────────────────────────────────────────
+UpdateCheckWorker::UpdateCheckWorker(long timeoutSeconds, QObject* parent)
+    : QThread(parent), timeoutSeconds_(timeoutSeconds) {}
+
+void UpdateCheckWorker::run() {
+    auto res = ulwai::utils::checkForUpdatesOnline(timeoutSeconds_, &cancelled_);
+    if (!cancelled_.load(std::memory_order_relaxed)) {
+        emit checkFinished(res);
     }
 }
 
@@ -155,9 +177,21 @@ MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidge
 }
 
 MainWindow::~MainWindow() {
-    if (currentWorker_ && currentWorker_->isRunning()) {
+    if (currentWorker_) {
+        disconnect(currentWorker_, nullptr, this, nullptr);
         currentWorker_->cancel();
-        currentWorker_->wait(1000);
+        if (currentWorker_->isRunning()) {
+            currentWorker_->wait(5000);
+        }
+        currentWorker_ = nullptr;
+    }
+    if (updateWorker_) {
+        disconnect(updateWorker_, nullptr, this, nullptr);
+        updateWorker_->cancel();
+        if (updateWorker_->isRunning()) {
+            updateWorker_->wait(5000);
+        }
+        updateWorker_ = nullptr;
     }
 }
 
@@ -525,6 +559,7 @@ void MainWindow::onSendClicked() {
     }
 
     isGenerating_ = true;
+    activeRequestMode_ = mode;
     sendBtn_->setVisible(false);
     stopBtn_->setVisible(true);
     accumulatedStreamText_.clear();
@@ -541,26 +576,32 @@ void MainWindow::onSendClicked() {
 
 void MainWindow::onStopClicked() {
     if (currentWorker_) {
+        disconnect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
+        disconnect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
         currentWorker_->cancel();
+        currentWorker_ = nullptr;
     }
+    if (!isGenerating_) return;
     isGenerating_ = false;
     sendBtn_->setVisible(true);
     stopBtn_->setVisible(false);
 
     if (!accumulatedStreamText_.empty()) {
-        bool isShell = (getSelectedMode() == AgentMode::Shell);
-        bool isCode = (getSelectedMode() == AgentMode::Code);
+        bool isShell = (activeRequestMode_ == AgentMode::Shell);
+        bool isCode = (activeRequestMode_ == AgentMode::Code);
         conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode);
         chatView_->appendMessage(conversation_.currentSession().messages.back());
     }
 }
 
 void MainWindow::onTokenReceived(const QString& token) {
+    if (!sender() || sender() != currentWorker_) return;
     accumulatedStreamText_.append(token.toStdString());
     chatView_->appendStreamingToken(token);
 }
 
 void MainWindow::onWorkerFinished(const QString& fullText, const QString& error) {
+    if (!sender() || sender() != currentWorker_) return;
     currentWorker_ = nullptr;
     isGenerating_ = false;
     sendBtn_->setVisible(true);
@@ -574,8 +615,8 @@ void MainWindow::onWorkerFinished(const QString& fullText, const QString& error)
         response = accumulatedStreamText_;
     }
 
-    bool isShell = (getSelectedMode() == AgentMode::Shell);
-    bool isCode = (getSelectedMode() == AgentMode::Code);
+    bool isShell = (activeRequestMode_ == AgentMode::Shell);
+    bool isCode = (activeRequestMode_ == AgentMode::Code);
     conversation_.addMessage(Role::Assistant, response, isShell, "", isCode);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->refreshSessions();
@@ -825,12 +866,15 @@ void MainWindow::onAboutRequested() {
 
     layout->addWidget(updateFrame);
 
-    QPointer<QDialog> dialogGuard(&aboutDialog);
     QPointer<QPushButton> checkBtnGuard(checkUpdatesBtn);
     QPointer<QLabel> statusLblGuard(updateStatusLbl);
     QPointer<QPushButton> downloadBtnGuard(downloadUpdateBtn);
+    QPointer<UpdateCheckWorker> dialogUpdateWorker;
 
-    connect(checkUpdatesBtn, &QPushButton::clicked, &aboutDialog, [dialogGuard, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
+    connect(checkUpdatesBtn, &QPushButton::clicked, &aboutDialog, [&aboutDialog, &dialogUpdateWorker, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
+        if (dialogUpdateWorker && dialogUpdateWorker->isRunning()) {
+            return;
+        }
         if (checkBtnGuard) {
             checkBtnGuard->setEnabled(false);
             checkBtnGuard->setText("Checking...");
@@ -842,36 +886,36 @@ void MainWindow::onAboutRequested() {
             downloadBtnGuard->setVisible(false);
         }
 
-        std::thread([dialogGuard, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
-            auto res = ulwai::utils::checkForUpdatesOnline(5);
-            if (!dialogGuard) return;
+        auto* worker = new UpdateCheckWorker(5, &aboutDialog);
+        dialogUpdateWorker = worker;
+        connect(worker, &UpdateCheckWorker::checkFinished, &aboutDialog,
+                [checkBtnGuard, statusLblGuard, downloadBtnGuard](const ulwai::UpdateCheckResult& res) {
+            if (checkBtnGuard) {
+                checkBtnGuard->setEnabled(true);
+                checkBtnGuard->setText("Check Again");
+            }
+            if (!statusLblGuard) return;
 
-            QMetaObject::invokeMethod(dialogGuard.data(), [checkBtnGuard, statusLblGuard, downloadBtnGuard, res]() {
-                if (checkBtnGuard) {
-                    checkBtnGuard->setEnabled(true);
-                    checkBtnGuard->setText("Check Again");
+            if (res.success && res.update_available) {
+                statusLblGuard->setText("<span style='color:#00ffb2; font-weight:bold;'>New version v" +
+                    QString::fromStdString(res.latest_version) + " is available!</span>");
+                if (downloadBtnGuard) {
+                    downloadBtnGuard->setVisible(true);
+                    QObject::disconnect(downloadBtnGuard.data(), nullptr, nullptr, nullptr);
+                    QObject::connect(downloadBtnGuard.data(), &QPushButton::clicked, [url = res.release_url]() {
+                        QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
+                    });
                 }
-                if (!statusLblGuard) return;
-
-                if (res.success && res.update_available) {
-                    statusLblGuard->setText("<span style='color:#00ffb2; font-weight:bold;'>New version v" +
-                        QString::fromStdString(res.latest_version) + " is available!</span>");
-                    if (downloadBtnGuard) {
-                        downloadBtnGuard->setVisible(true);
-                        QObject::disconnect(downloadBtnGuard.data(), nullptr, nullptr, nullptr);
-                        QObject::connect(downloadBtnGuard.data(), &QPushButton::clicked, [url = res.release_url]() {
-                            QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
-                        });
-                    }
-                } else if (res.success && !res.update_available) {
-                    statusLblGuard->setText("<span style='color:#10b981; font-weight: 500;'>✓ You have the latest version (v" +
-                        QString::fromStdString(res.current_version) + ")</span>");
-                } else {
-                    statusLblGuard->setText("<span style='color:#f87171;'>Check failed: " +
-                        QString::fromStdString(res.error_message) + "</span>");
-                }
-            }, Qt::QueuedConnection);
-        }).detach();
+            } else if (res.success && !res.update_available) {
+                statusLblGuard->setText("<span style='color:#10b981; font-weight: 500;'>✓ You have the latest version (v" +
+                    QString::fromStdString(res.current_version) + ")</span>");
+            } else {
+                statusLblGuard->setText("<span style='color:#f87171;'>Check failed: " +
+                    QString::fromStdString(res.error_message) + "</span>");
+            }
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
     });
 
     layout->addStretch();
@@ -889,21 +933,31 @@ void MainWindow::onAboutRequested() {
     layout->addLayout(btnLayout);
 
     aboutDialog.exec();
+    if (dialogUpdateWorker) {
+        disconnect(dialogUpdateWorker, nullptr, &aboutDialog, nullptr);
+        dialogUpdateWorker->cancel();
+        if (dialogUpdateWorker->isRunning()) {
+            dialogUpdateWorker->wait(5000);
+        }
+    }
 }
 
 void MainWindow::checkUpdatesAsync(bool silentIfCurrent) {
-    std::thread([this, silentIfCurrent]() {
-        auto res = ulwai::utils::checkForUpdatesOnline(4);
+    if (updateWorker_ && updateWorker_->isRunning()) {
+        return;
+    }
+    updateWorker_ = new UpdateCheckWorker(4, this);
+    connect(updateWorker_, &UpdateCheckWorker::checkFinished, this,
+            [this, silentIfCurrent](const ulwai::UpdateCheckResult& res) {
+        updateWorker_ = nullptr;
         if (res.success && res.update_available) {
-            QMetaObject::invokeMethod(this, [this, latest = res.latest_version, url = res.release_url]() {
-                showUpdateNotification(latest, url);
-            }, Qt::QueuedConnection);
+            showUpdateNotification(res.latest_version, res.release_url);
         } else if (!silentIfCurrent && !res.success) {
-            QMetaObject::invokeMethod(this, [this, msg = res.error_message]() {
-                statusBar()->showMessage("Update check: " + QString::fromStdString(msg), 5000);
-            }, Qt::QueuedConnection);
+            statusBar()->showMessage("Update check: " + QString::fromStdString(res.error_message), 5000);
         }
-    }).detach();
+    });
+    connect(updateWorker_, &QThread::finished, updateWorker_, &QObject::deleteLater);
+    updateWorker_->start();
 }
 
 void MainWindow::showUpdateNotification(const std::string& latestVer, const std::string& releaseUrl) {

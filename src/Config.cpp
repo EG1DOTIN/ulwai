@@ -178,6 +178,17 @@ bool Config::save(const std::filesystem::path& path) const {
     if (!file.is_open()) return false;
 
     file << j.dump(4);
+    file.close();
+    if (file.fail()) return false;
+
+#if !defined(_WIN32)
+    // Protect stored API keys from other local users
+    std::filesystem::permissions(
+        target,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace,
+        ec);
+#endif
     return true;
 }
 

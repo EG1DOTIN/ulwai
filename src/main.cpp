@@ -33,6 +33,7 @@
 #include "ulwai/cli/CliRunner.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
+#include "ulwai/CurlRaii.hpp"
 
 #include <iostream>
 #include <cstdlib>
@@ -83,7 +84,10 @@ static void installQtMessageHandler() {
 #endif
 
 int main(int argc, char* argv[]) {
-    // 0. Initialize logging and install crash signal handlers (SIGSEGV, SIGABRT, etc.)
+    // 0. Initialize libcurl globally on main thread before any worker threads start
+    ulwai::net::CurlGlobalGuard curlGuard;
+
+    // 1. Initialize logging and install crash signal handlers (SIGSEGV, SIGABRT, etc.)
     ulwai::initLogging();
     ulwai::installCrashHandler();
     ULWAI_LOG_INFO("ULWAI v" + std::string(ulwai::getVersion()) + " initializing (process ID: " + std::to_string(getpid()) + ")");

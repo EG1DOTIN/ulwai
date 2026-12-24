@@ -16,6 +16,7 @@
 #pragma once
 
 #include "ulwai/Types.hpp"
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,13 @@ public:
     }
 
     [[nodiscard]] virtual std::string name() const noexcept = 0;
+
+    /**
+     * @brief Optional cooperative cancellation flag checked during in-flight network requests.
+     *        Caller owns the pointed-to atomic and must keep it alive until chat() returns
+     *        (or reset it to nullptr).
+     */
+    virtual void setCancelFlag(const std::atomic<bool>* /*flag*/) noexcept {}
 };
 
 } // namespace ulwai

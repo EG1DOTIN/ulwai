@@ -9,9 +9,56 @@
 #pragma once
 
 #include <curl/curl.h>
+#include <atomic>
 #include <memory>
 
 namespace ulwai::net {
+
+/**
+ * @brief Process-wide RAII guard ensuring curl_global_init() runs once on the main thread
+ *        before any worker threads invoke curl_easy_init().
+ */
+class CurlGlobalGuard {
+public:
+    CurlGlobalGuard() noexcept {
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+    }
+    ~CurlGlobalGuard() {
+        curl_global_cleanup();
+    }
+    CurlGlobalGuard(const CurlGlobalGuard&) = delete;
+    CurlGlobalGuard& operator=(const CurlGlobalGuard&) = delete;
+};
+
+/**
+ * @brief libcurl progress callback that aborts an in-flight transfer when *flag is true.
+ */
+inline int curlCancelProgressCallback(void* clientp,
+                                      curl_off_t /*dltotal*/,
+                                      curl_off_t /*dlnow*/,
+                                      curl_off_t /*ultotal*/,
+                                      curl_off_t /*ulnow*/) noexcept {
+    if (clientp) {
+        const auto* cancelled = static_cast<const std::atomic<bool>*>(clientp);
+        if (cancelled->load(std::memory_order_relaxed)) {
+            return 1; // Non-zero aborts curl_easy_perform with CURLE_ABORTED_BY_CALLBACK
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Configures thread-safe options (CURLOPT_NOSIGNAL and optional abort callback).
+ */
+inline void configureCurlCancellation(CURL* curl, const std::atomic<bool>* cancelFlag) noexcept {
+    if (!curl) return;
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    if (cancelFlag) {
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlCancelProgressCallback);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancelFlag));
+    }
+}
 
 /**
  * @brief Custom deleter functor for CURL easy handles.
