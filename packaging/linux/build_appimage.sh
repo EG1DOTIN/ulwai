@@ -12,10 +12,14 @@ DIST_DIR="${ROOT_DIR}/packaging/dist"
 APPDIR="${ROOT_DIR}/build/AppDir"
 
 # 1. Determine Project Version
-if [ -f "${ROOT_DIR}/VERSION" ]; then
-    VERSION=$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")
-else
-    VERSION="2.1.0"
+if [ ! -f "${ROOT_DIR}/VERSION" ]; then
+    echo "[ERROR] Missing ${ROOT_DIR}/VERSION file" >&2
+    exit 1
+fi
+VERSION=$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")
+if [ -z "${VERSION}" ]; then
+    echo "[ERROR] ${ROOT_DIR}/VERSION file is empty" >&2
+    exit 1
 fi
 
 echo "================================================================="

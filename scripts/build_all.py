@@ -30,7 +30,13 @@ def main():
     build_dir = project_root / "build"
 
     version_file = project_root / "VERSION"
-    version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "2.1.0"
+    if not version_file.exists():
+        print(f"[ERROR] Missing VERSION file at {version_file}", file=sys.stderr)
+        sys.exit(1)
+    version = version_file.read_text(encoding="utf-8").strip()
+    if not version:
+        print(f"[ERROR] VERSION file at {version_file} is empty", file=sys.stderr)
+        sys.exit(1)
 
     print("==================================================")
     print(f" ULWAI AI Assistant v{version} - Native C++20 Build System")

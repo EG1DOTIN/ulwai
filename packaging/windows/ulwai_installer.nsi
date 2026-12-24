@@ -7,7 +7,10 @@
 !include "FileFunc.nsh"
 
 !ifndef ULWAI_VERSION
-!define ULWAI_VERSION "2.1.0"
+!searchparse /file "..\..\VERSION" "" ULWAI_VERSION
+!endif
+!ifndef ULWAI_VERSION
+!error "Could not read ULWAI_VERSION from ..\..\VERSION"
 !endif
 
 ; General Configuration

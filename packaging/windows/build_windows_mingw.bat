@@ -12,10 +12,15 @@ set "BUILD_DIR=%ROOT_DIR%\build-mingw"
 set "STAGE_DIR=%ROOT_DIR%\build\windows-stage"
 set "DIST_DIR=%ROOT_DIR%\packaging\dist"
 
-if exist "%ROOT_DIR%\VERSION" (
-    set /p VERSION=<"%ROOT_DIR%\VERSION"
-) else (
-    set "VERSION=2.1.0"
+if not exist "%ROOT_DIR%\VERSION" (
+    echo [ERROR] Missing %ROOT_DIR%\VERSION file
+    exit /b 1
+)
+set /p VERSION=<"%ROOT_DIR%\VERSION"
+set "VERSION=%VERSION: =%"
+if "%VERSION%"=="" (
+    echo [ERROR] %ROOT_DIR%\VERSION file is empty
+    exit /b 1
 )
 
 echo =================================================================

@@ -4,11 +4,13 @@ cmake_minimum_required(VERSION 3.20)
 set(ULWAI_PROJECT_NAME "ulw-ai-assistant" CACHE STRING "Configurable project and binary name")
 
 # Single source of truth for versioning: VERSION file
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" ULWAI_VERSION_RAW)
-    string(STRIP "${ULWAI_VERSION_RAW}" ULWAI_VERSION)
-else()
-    set(ULWAI_VERSION "2.1.0")
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    message(FATAL_ERROR "Missing VERSION file at ${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+endif()
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" ULWAI_VERSION_RAW)
+string(STRIP "${ULWAI_VERSION_RAW}" ULWAI_VERSION)
+if(NOT ULWAI_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+")
+    message(FATAL_ERROR "Invalid version '${ULWAI_VERSION}' in VERSION file (expected X.Y.Z)")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 

@@ -8,10 +8,10 @@ This directory contains the complete tooling and automation for building **100% 
 
 When you run `build_appimage.sh`, two portable distributions are generated inside `packaging/dist/`:
 
-1. **`ULWAI-v2.1.0-x86_64.AppImage` (~40MB)**
+1. **`ULWAI-v<VERSION>-x86_64.AppImage` (~40MB)**
    - Single executable binary containing the application, Qt6 GUI libraries, network backends, and platform plugins.
    - Runs directly on **any 64-bit Linux distribution** (Ubuntu, Debian, Fedora, Arch Linux, Linux Mint, openSUSE, RHEL) with zero installation and zero root/sudo privileges required.
-2. **`ulwai-v2.1.0-linux-x86_64-portable.tar.gz` (~43MB)**
+2. **`ulwai-v<VERSION>-linux-x86_64-portable.tar.gz` (~43MB)**
    - Portable folder archive with a standalone `run.sh` launcher script that sets isolated library paths.
 
 ---

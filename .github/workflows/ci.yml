@@ -93,10 +93,14 @@ jobs:
       - name: Package Portable Windows Distribution
         shell: msys2 {0}
         run: |
-          if [ -f "VERSION" ]; then
-            VERSION=$(tr -d '[:space:]' < VERSION)
-          else
-            VERSION="2.1.0"
+          if [ ! -f "VERSION" ]; then
+            echo "[ERROR] Missing VERSION file" >&2
+            exit 1
+          fi
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          if [ -z "${VERSION}" ]; then
+            echo "[ERROR] VERSION file is empty" >&2
+            exit 1
           fi
 
           DIST_NAME="ulwai-v${VERSION}-windows-x64-portable"

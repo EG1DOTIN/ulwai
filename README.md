@@ -1,11 +1,11 @@
 # ULWAI (ulw-ai-assistant) — Ultra-Lightweight AI Assistant
 
-[![Version](https://img.shields.io/badge/version-2.1.0-blue.svg)](VERSION)
+[![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FEG1DOTIN%2Fulwai%2Fmain%2FVERSION&search=(%5B0-9.%5D%2B)&label=version&color=blue)](VERSION)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-20-purple.svg)](CMakeLists.txt)
 [![RAM Usage](https://img.shields.io/badge/RAM-%3C100MB-success.svg)](docs/ARCHITECTURE.md)
 
-> **Current Version:** `v2.1.0` (Managed via single source of truth in [`VERSION`](VERSION))
+> **Current Version:** Defined in [`VERSION`](VERSION) (single source of truth across CMake, C++, scripts, CI, and packaging)
 > 
 > **High-performance, native C++20 AI Assistant for Desktop & Terminal — Operates strictly under 100 MB of RAM with full UI.**
 
