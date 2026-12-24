@@ -1,8 +1,8 @@
-# ULWAI AI Agent — Architecture & Design
+# ULWAI AI Assistant — Architecture & Design
 
-> **High-performance, ultra-lightweight, dual-mode (Desktop UI & Terminal CLI) AI Agent in modern C++20.**
+> **High-performance, ultra-lightweight, dual-mode (Desktop UI & Terminal CLI) AI Assistant in modern C++20.**
 
-ULWAI is engineered from the ground up to achieve a fast, delightful conversational experience comparable to ChatGPT or LibreChat while strictly respecting an ultra-low memory budget (**< 100 MB RAM** peak with full graphical desktop UI).
+ULWAI is engineered from the ground up to achieve a fast, delightful conversational experience comparable to ChatGPT or LibreChat while keeping typical desktop memory usage very low (**~40–90 MB RAM** typical with full GUI; CLI **< 15 MB**). Large JSON imports (e.g., full ChatGPT `conversations.json` exports), very long threads, or large file attachments can temporarily exceed 100 MB during parsing and rendering.
 
 ---
 
@@ -11,7 +11,7 @@ ULWAI is engineered from the ground up to achieve a fast, delightful conversatio
 ```mermaid
 flowchart TD
     subgraph EntryPoint ["Binary Entry Points"]
-        Main["src/main.cpp (Dual-Mode: ulwai / ulw-ai-agent)"]
+        Main["src/main.cpp (Dual-Mode: ulwai / ulw-ai-assistant)"]
         MainCLI["src/main_cli.cpp (Standalone: ulwai-cli)"]
     end
 
@@ -90,7 +90,7 @@ flowchart TD
 
 ## 2. Core Architectural Pillars
 
-### A. Sub-100MB Memory Budget (< 60MB Typical)
+### A. Low-Memory Target (~40–90 MB Typical GUI)
 Electron-based AI frontends (such as LibreChat Desktop or ChatGPT Electron wrappers) easily consume 400 MB to 1 GB of RAM because they bundle an entire Chromium web browser and Node.js runtime. 
 
 ULWAI achieves its tiny footprint through:
@@ -133,7 +133,7 @@ The top bar features an integrated, real-time title search engine with instant f
 ├── docs/                       # Complete architectural and user documentation
 │   ├── ARCHITECTURE.md         # Architecture diagrams, memory model, storage schema
 │   ├── ENGINE_GUIDE.md         # Guide to all 7 supported AI engines & developer guide
-│   ├── QUERY_FLOW.md           # Sequence diagrams for streaming and shell agent execution
+│   ├── QUERY_FLOW.md           # Sequence diagrams for streaming and shell command execution
 │   └── TESTING_AND_CI.md       # Edge-case test catalog and CI pipeline specs
 ├── scripts/                    # Automation scripts
 │   ├── build.sh                # Standard Linux/macOS build script

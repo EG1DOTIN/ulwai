@@ -1,9 +1,9 @@
 /**
  * @file CliRunner.cpp
- * @brief Terminal Command-Line Interface, REPL, and Shell Agent Execution.
+ * @brief Terminal Command-Line Interface, REPL, and Shell Mode Execution.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   Manages all terminal interactions for `ulwai`, `ulw-ai-agent`, and `ulwai-cli`.
+ *   Manages all terminal interactions for `ulwai`, `ulw-ai-assistant`, and `ulwai-cli`.
  *   Provides sub-second, zero-Qt command line execution, including one-shot queries,
  *   code extraction, safe interactive shell command execution, file context ingestion,
  *   and full interactive multi-turn REPL sessions.
@@ -14,7 +14,7 @@
  *   2. Code-Only Mode (`-c`, `--code`):
  *      - Pre-conditions the system prompt and filters output to emit raw, executable code
  *        without chatty narrative or markdown boilerplate.
- *   3. Shell Agent Mode (`-s`, `--shell`):
+ *   3. Shell Mode (`-s`, `--shell`):
  *      - Instructs the AI model to generate a precise shell command for the user's intent.
  *      - Parses and displays the proposed command in bright ANSI cyan.
  *      - Pauses for explicit user confirmation (`[y/N]`).
@@ -42,19 +42,19 @@ CliRunner::CliRunner(Config& config, ConversationManager& conversation)
 }
 
 void CliRunner::printVersion() const {
-    std::cout << config_.app_name << " v" << ulwai::getVersion() << " (C++20 Ultra-Lightweight AI Agent)\n";
+    std::cout << config_.app_name << " v" << ulwai::getVersion() << " (C++20 Ultra-Lightweight AI Assistant)\n";
 }
 
 void CliRunner::printHelp() const {
-    std::cout << "\033[1;36mulwai / " << config_.app_name << " v" << ulwai::getVersion() << "\033[0m – Ultra-Lightweight AI Agent (CLI & Desktop UI)\n\n"
+    std::cout << "\033[1;36mulwai / " << config_.app_name << " v" << ulwai::getVersion() << "\033[0m – Ultra-Lightweight AI Assistant (CLI & Desktop UI)\n\n"
               << "\033[1mUSAGE:\033[0m\n"
-              << "  ulwai [OPTIONS] [\"prompt\"]          (or ulw-ai-agent / ulwai-cli)\n"
+              << "  ulwai [OPTIONS] [\"prompt\"]          (or ulw-ai-assistant / ulwai-cli)\n"
               << "  ulwai --gui                         Launch Desktop Chat Interface\n"
               << "  ulwai --cli                         Launch Interactive Terminal Chat REPL\n\n"
               << "\033[1mOPTIONS:\033[0m\n"
               << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface)\n"
-              << "  --model <name>        Model name (for pollinations: openai, mistral, llama, qwen, searchgpt)\n"
-              << "  -s, --shell           Shell agent mode: generates command and prompts to execute\n"
+              << "  --model <name>        Model name (for pollinations: openai, openai-fast, gpt-oss)\n"
+              << "  -s, --shell           Shell mode: generates command and prompts to execute\n"
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
               << "  -f <file>             Attach file content as context with your query\n"
               << "  --system <prompt>     Custom system prompt / instructions\n"
@@ -125,6 +125,9 @@ int CliRunner::run(int argc, char* argv[]) {
             } else {
                 openConfig = true;
             }
+        } else if (!arg.empty() && arg[0] == '-' && arg != "-") {
+            std::cerr << "Error: Unknown option '" << arg << "'. Use --help for usage.\n";
+            return 1;
         } else if (arg[0] != '-') {
             if (!userPrompt.empty()) userPrompt += " ";
             userPrompt += arg;
@@ -146,7 +149,7 @@ int CliRunner::run(int argc, char* argv[]) {
         else if (engine == "huggingface") config_.huggingface.api_key = apiKey;
     }
     if (!model.empty()) {
-        if (engine == "pollinations") config_.pollinations.model = model;
+        if (engine == "pollinations" || engine == "free") config_.pollinations.model = model;
         else if (engine == "openai") config_.openai.model = model;
         else if (engine == "ollama") config_.ollama.model = model;
         else if (engine == "openrouter") config_.openrouter.model = model;
@@ -159,9 +162,10 @@ int CliRunner::run(int argc, char* argv[]) {
     }
 
     if (!filePath.empty()) {
-        std::string content = utils::readFileContents(filePath);
-        if (content.empty()) {
-            std::cerr << "Error: Could not read file '" << filePath << "'\n";
+        bool readOk = false;
+        std::string content = utils::readFileContents(filePath, utils::kDefaultMaxFileReadBytes, &readOk);
+        if (!readOk) {
+            std::cerr << "Error: Could not read file '" << filePath << "' (missing, unreadable, or exceeds 16 MB limit)\n";
             return 1;
         }
         std::string fname = std::filesystem::path(filePath).filename().string();
@@ -185,8 +189,9 @@ int CliRunner::executeSinglePrompt(
 {
     std::string sys = systemPrompt;
     if (isShellMode) {
-        sys = "You are a shell command expert. Respond with ONLY the exact single-line raw shell command "
-              "that accomplishes the user's request. No explanations, no markdown fences, no formatting.";
+        sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
+              ". Respond with ONLY the exact single-line raw shell command that works on this system. "
+              "Prefer non-interactive flags when appropriate. No explanations, no markdown fences, no formatting.";
     } else if (isCodeMode && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code without explanations or prose.";
     }
@@ -200,7 +205,7 @@ int CliRunner::executeSinglePrompt(
     std::cout << "\033[1;32m[" << client->name() << "]\033[0m Processing...\r" << std::flush;
 
     std::vector<ChatMessage> msgs;
-    msgs.push_back({Role::User, prompt, "", {}, isShellMode, ""});
+    msgs.push_back({Role::User, prompt, "", {}, isShellMode, "", isCodeMode, "", ""});
 
     std::string result;
     if (isShellMode) {
@@ -223,23 +228,27 @@ int CliRunner::executeSinglePrompt(
                 std::cout << "\n\033[1;31m[Exit code: " << ret << "]\033[0m\n";
             }
             conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, output);
+            conversation_.addMessage(Role::Assistant, result, true, output, false, engine, config_.resolveModel(engine));
         } else {
             std::cout << "Execution cancelled.\n";
             conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user");
+            conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user", false, engine, config_.resolveModel(engine));
         }
     } else {
         std::cout << "\r\033[K";
-        // Stream token by token with live output
-        auto onToken = [](std::string_view token) {
-            std::cout << token << std::flush;
-        };
-        result = client->chat(msgs, sys, onToken);
+        if (config_.stream_output) {
+            auto onToken = [](std::string_view token) {
+                std::cout << token << std::flush;
+            };
+            result = client->chat(msgs, sys, onToken);
+        } else {
+            result = client->chat(msgs, sys, nullptr);
+            std::cout << result;
+        }
         std::cout << "\n";
 
         conversation_.addMessage(Role::User, prompt);
-        conversation_.addMessage(Role::Assistant, result);
+        conversation_.addMessage(Role::Assistant, result, false, "", isCodeMode, engine, config_.resolveModel(engine));
     }
 
     return 0;
@@ -279,15 +288,36 @@ int CliRunner::runInteractive() {
             continue;
         }
         if (line.starts_with("/engine ")) {
-            currentEngine = line.substr(8);
-            std::cout << "Engine switched to: " << currentEngine << "\n\n";
+            std::string eng = line.substr(8);
+            auto start = eng.find_first_not_of(" \t\r\n");
+            auto end = eng.find_last_not_of(" \t\r\n");
+            eng = (start == std::string::npos) ? "" : eng.substr(start, end - start + 1);
+            if (eng == "pollinations" || eng == "free" || eng == "duckduckgo" || eng == "duck" ||
+                eng == "ollama" || eng == "openai" || eng == "openrouter" ||
+                eng == "grok" || eng == "huggingface") {
+                currentEngine = (eng == "free") ? "pollinations" : ((eng == "duck") ? "duckduckgo" : eng);
+                std::cout << "Engine switched to: " << currentEngine << "\n\n";
+            } else {
+                std::cout << "\033[1;31mUnknown engine: " << eng << "\033[0m\n"
+                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface\n\n";
+            }
             continue;
         }
         if (line.starts_with("/model ")) {
             std::string newModel = line.substr(7);
-            if (currentEngine == "openai") config_.openai.model = newModel;
+            auto start = newModel.find_first_not_of(" \t\r\n");
+            auto end = newModel.find_last_not_of(" \t\r\n");
+            newModel = (start == std::string::npos) ? "" : newModel.substr(start, end - start + 1);
+            if (newModel.empty()) {
+                std::cout << "Model name cannot be empty.\n\n";
+                continue;
+            }
+            if (currentEngine == "pollinations" || currentEngine == "free") config_.pollinations.model = newModel;
+            else if (currentEngine == "openai") config_.openai.model = newModel;
             else if (currentEngine == "ollama") config_.ollama.model = newModel;
             else if (currentEngine == "openrouter") config_.openrouter.model = newModel;
+            else if (currentEngine == "grok") config_.grok.model = newModel;
+            else if (currentEngine == "huggingface") config_.huggingface.model = newModel;
             std::cout << "Model set to: " << newModel << "\n\n";
             continue;
         }
@@ -300,14 +330,19 @@ int CliRunner::runInteractive() {
         }
 
         std::cout << "\033[1;35mAI: \033[0m";
-        auto onToken = [](std::string_view token) {
-            std::cout << token << std::flush;
-        };
-
         auto msgs = conversation_.getContextMessages();
-        std::string response = client->chat(msgs, config_.system_prompt, onToken);
+        std::string response;
+        if (config_.stream_output) {
+            auto onToken = [](std::string_view token) {
+                std::cout << token << std::flush;
+            };
+            response = client->chat(msgs, config_.system_prompt, onToken);
+        } else {
+            response = client->chat(msgs, config_.system_prompt, nullptr);
+            std::cout << response;
+        }
         std::cout << "\n\n";
-        conversation_.addMessage(Role::Assistant, response);
+        conversation_.addMessage(Role::Assistant, response, false, "", false, currentEngine, config_.resolveModel(currentEngine));
     }
 
     return 0;

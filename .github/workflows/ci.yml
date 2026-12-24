@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,6 +35,12 @@ jobs:
         run: |
           chmod +x packaging/linux/build_appimage.sh
           ./packaging/linux/build_appimage.sh
+
+      - name: Run Unit Tests (Linux)
+        run: |
+          cmake -B build-tests -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=OFF -DBUILD_TESTS=ON
+          cmake --build build-tests -j"$(nproc)"
+          ctest --test-dir build-tests --output-on-failure
 
       - name: Upload Linux Portable Artifacts
         uses: actions/upload-artifact@v4
@@ -72,20 +78,29 @@ jobs:
           cmake -B build-mingw -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_GUI=ON \
-            -DBUILD_TESTS=OFF
+            -DBUILD_TESTS=ON
 
       - name: Compile Windows Executables
         shell: msys2 {0}
         run: |
           cmake --build build-mingw --config Release --parallel
 
+      - name: Run Unit Tests (Windows)
+        shell: msys2 {0}
+        run: |
+          ctest --test-dir build-mingw --output-on-failure
+
       - name: Package Portable Windows Distribution
         shell: msys2 {0}
         run: |
-          if [ -f "VERSION" ]; then
-            VERSION=$(tr -d '[:space:]' < VERSION)
-          else
-            VERSION="2.0.0"
+          if [ ! -f "VERSION" ]; then
+            echo "[ERROR] Missing VERSION file" >&2
+            exit 1
+          fi
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          if [ -z "${VERSION}" ]; then
+            echo "[ERROR] VERSION file is empty" >&2
+            exit 1
           fi
 
           DIST_NAME="ulwai-v${VERSION}-windows-x64-portable"
@@ -94,7 +109,7 @@ jobs:
           mkdir -p "packaging/dist"
 
           # Copy compiled binaries and essential metadata
-          cp build-mingw/ulw-ai-agent.exe "${STAGE}/"
+          cp build-mingw/ulw-ai-assistant.exe "${STAGE}/"
           cp build-mingw/ulwai.exe "${STAGE}/"
           cp build-mingw/ulwai-cli.exe "${STAGE}/"
           cp README.md LICENSE "${STAGE}/"
@@ -104,9 +119,9 @@ jobs:
 
           # Deploy Qt runtime plugins and libraries
           if command -v windeployqt6 &>/dev/null; then
-            windeployqt6 --release --no-translations "${STAGE}/ulw-ai-agent.exe" || true
+            windeployqt6 --release --no-translations "${STAGE}/ulwai.exe" || true
           elif command -v windeployqt &>/dev/null; then
-            windeployqt --release --no-translations "${STAGE}/ulw-ai-agent.exe" || true
+            windeployqt --release --no-translations "${STAGE}/ulwai.exe" || true
           fi
 
           # Copy essential MinGW runtime and dynamic library dependencies
@@ -147,6 +162,12 @@ jobs:
         run: |
           chmod +x packaging/macos/build_macos.sh
           ./packaging/macos/build_macos.sh
+
+      - name: Run Unit Tests (macOS)
+        run: |
+          cmake -B build-macos-tests -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=OFF -DBUILD_TESTS=ON
+          cmake --build build-macos-tests -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-macos-tests --output-on-failure
 
       - name: Upload macOS Portable Artifacts
         uses: actions/upload-artifact@v4
@@ -194,11 +215,11 @@ jobs:
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             echo "TAG_NAME=${{ github.ref_name }}" >> $GITHUB_OUTPUT
-            echo "RELEASE_NAME=ULWAI AI Agent ${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "RELEASE_NAME=ULWAI AI Assistant ${{ github.ref_name }}" >> $GITHUB_OUTPUT
             echo "PRERELEASE=false" >> $GITHUB_OUTPUT
           else
             echo "TAG_NAME=latest-build" >> $GITHUB_OUTPUT
-            echo "RELEASE_NAME=ULWAI AI Agent - Portable Continuous Build (v${VERSION})" >> $GITHUB_OUTPUT
+            echo "RELEASE_NAME=ULWAI AI Assistant - Portable Continuous Build (v${VERSION})" >> $GITHUB_OUTPUT
             echo "PRERELEASE=true" >> $GITHUB_OUTPUT
           fi
 

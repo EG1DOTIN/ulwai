@@ -41,25 +41,29 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
+#include <climits>
+#include <ctime>
 
 namespace ulwai::utils {
 
 std::string urlEncode(std::string_view value) {
-    std::ostringstream escaped;
-    escaped.fill('0');
-    escaped << std::hex;
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string escaped;
+    escaped.reserve(value.size() + value.size() / 4);
 
-    for (char c : value) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '~') {
-            escaped << c;
+    for (char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            escaped.push_back(ch);
         } else {
-            escaped << std::uppercase;
-            escaped << '%' << std::setw(2) << static_cast<int>(static_cast<unsigned char>(c));
-            escaped << std::nouppercase;
+            escaped.push_back('%');
+            escaped.push_back(kHex[(c >> 4) & 0x0F]);
+            escaped.push_back(kHex[c & 0x0F]);
         }
     }
 
-    return escaped.str();
+    return escaped;
 }
 
 std::string escapeHtml(std::string_view text) {
@@ -126,6 +130,102 @@ std::string stripShellMarkdown(std::string_view input) {
     return result;
 }
 
+bool isInteractiveShellCommand(std::string_view command) noexcept {
+    auto trim = [](std::string_view sv) noexcept {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+
+    auto nextToken = [](std::string_view& sv) noexcept -> std::string_view {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        if (sv.empty()) return {};
+        size_t end = 0;
+        while (end < sv.size() && !std::isspace(static_cast<unsigned char>(sv[end]))) ++end;
+        std::string_view tok = sv.substr(0, end);
+        sv.remove_prefix(end);
+        return tok;
+    };
+
+    auto segmentIsInteractive = [&](std::string_view seg) noexcept -> bool {
+        seg = trim(seg);
+        if (seg.empty()) return false;
+
+        std::string_view rest = seg;
+        std::string_view cmd = nextToken(rest);
+        // Skip leading env assignments (e.g., FOO=bar cmd)
+        while (!cmd.empty() && cmd.find('=') != std::string_view::npos) {
+            cmd = nextToken(rest);
+        }
+        if (cmd.empty()) return false;
+
+        // Strip directory prefix (e.g., /usr/bin/top -> top)
+        if (auto slash = cmd.rfind('/'); slash != std::string_view::npos) {
+            cmd = cmd.substr(slash + 1);
+        }
+
+        // Privilege escalation always may require password / TTY unless explicitly non-interactive (-n)
+        if (cmd == "sudo" || cmd == "su" || cmd == "pkexec") {
+            return true;
+        }
+
+        if (cmd == "top") {
+            // `top -b` is batch/non-interactive; bare `top` requires a TTY
+            std::string_view r = rest;
+            std::string_view arg;
+            while (!(arg = nextToken(r)).empty()) {
+                if (arg.starts_with("-") && arg.find('b') != std::string_view::npos) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        constexpr std::string_view kInteractiveCmds[] = {
+            "htop", "btop", "atop", "glances", "nmon", "iotop", "iftop", "nvtop",
+            "vim", "nvim", "vi", "nano", "emacs", "pico", "micro",
+            "less", "more", "man", "info",
+            "ssh", "sftp", "telnet", "ftp",
+            "tmux", "screen", "mc", "ranger", "nnn", "lf", "ncdu", "fzf",
+            "gdb", "lldb", "passwd", "visudo", "nmtui", "alsamixer", "pulsemixer",
+            "dpkg-reconfigure", "aptitude", "raspi-config"
+        };
+        for (std::string_view ic : kInteractiveCmds) {
+            if (cmd == ic) return true;
+        }
+
+        // `crontab -e` or `systemctl edit`
+        if (cmd == "crontab") {
+            std::string_view r = rest;
+            std::string_view arg;
+            while (!(arg = nextToken(r)).empty()) {
+                if (arg == "-e" || arg == "-i") return true;
+            }
+        }
+        return false;
+    };
+
+    // Split on shell separators (|, ;, &&, ||) ignoring quotes lightly
+    bool inSingle = false;
+    bool inDouble = false;
+    size_t segStart = 0;
+    for (size_t i = 0; i < command.size(); ++i) {
+        char c = command[i];
+        if (c == '\'' && !inDouble) inSingle = !inSingle;
+        else if (c == '"' && !inSingle) inDouble = !inDouble;
+        else if (!inSingle && !inDouble && (c == '|' || c == ';' || c == '&')) {
+            if (segmentIsInteractive(command.substr(segStart, i - segStart))) {
+                return true;
+            }
+            if ((c == '|' || c == '&') && i + 1 < command.size() && command[i + 1] == c) {
+                ++i;
+            }
+            segStart = i + 1;
+        }
+    }
+    return segmentIsInteractive(command.substr(segStart));
+}
+
 std::vector<CodeBlock> extractCodeBlocks(std::string_view text) {
     std::vector<CodeBlock> blocks;
     if (text.empty()) return blocks;
@@ -169,6 +269,52 @@ std::string formatLanguageLabel(std::string_view lang) {
     std::string res(lang);
     for (char& c : res) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return res;
+}
+
+std::string formatAssistantLabel(
+    std::string_view engine,
+    std::string_view model,
+    std::string_view sessionId)
+{
+    auto trim = [](std::string_view sv) noexcept {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+
+    engine = trim(engine);
+    model = trim(model);
+
+    if (engine.empty() && model.empty()) {
+        return sessionId.starts_with("import_") ? "Imported AI" : "ULWAI AI";
+    }
+
+    std::string engLower(engine);
+    for (char& c : engLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    std::string provider;
+    if (engLower == "chatgpt") provider = "ChatGPT";
+    else if (engLower == "pollinations" || engLower == "free") provider = "Pollinations";
+    else if (engLower == "openai") provider = "OpenAI";
+    else if (engLower == "openrouter") provider = "OpenRouter";
+    else if (engLower == "ollama") provider = "Ollama";
+    else if (engLower == "grok") provider = "xAI Grok";
+    else if (engLower == "huggingface") provider = "Hugging Face";
+    else if (engLower == "duckduckgo" || engLower == "duck") provider = "DuckDuckGo";
+    else if (engLower == "anthropic") provider = "Anthropic";
+    else if (engLower == "google" || engLower == "gemini") provider = "Google";
+    else if (!engine.empty()) {
+        provider = std::string(engine);
+        provider[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(provider[0])));
+    }
+
+    if (provider.empty()) {
+        return std::string(model);
+    }
+    if (model.empty() || model == "default") {
+        return provider;
+    }
+    return provider + " (" + std::string(model) + ")";
 }
 
 bool hasSignificantNaturalLanguageScript(std::string_view text) {
@@ -227,6 +373,29 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
     std::string_view trimmed = text.substr(start);
 
     // Reject markdown quotes and prose structures (lists, bold markers, section headings)
+    auto hasMarkdownBold = [](std::string_view sv) noexcept {
+        size_t pos = 0;
+        while ((pos = sv.find("**", pos)) != std::string_view::npos) {
+            if (pos + 2 < sv.size() && !std::isspace(static_cast<unsigned char>(sv[pos + 2])) && sv[pos + 2] != '*') {
+                // Ensure it is not a C/C++ double-pointer token (e.g., `char **argv`)
+                bool looksLikePtr = (pos > 0 && std::isspace(static_cast<unsigned char>(sv[pos - 1])));
+                size_t close = sv.find("**", pos + 2);
+                if (close != std::string_view::npos && close > pos + 2 &&
+                    !std::isspace(static_cast<unsigned char>(sv[close - 1]))) {
+                    std::string_view inner = sv.substr(pos + 2, close - (pos + 2));
+                    if (inner.find('\n') == std::string_view::npos && !(looksLikePtr && inner.find(' ') == std::string_view::npos && inner.find('=') != std::string_view::npos)) {
+                        // Reject when surrounded by prose-like text (not arithmetic `x ** 3 ... y ** k`)
+                        if (!looksLikePtr) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            pos += 2;
+        }
+        return false;
+    };
+
     if (trimmed.starts_with("> ") ||
         text.find("\n### ") != std::string_view::npos ||
         text.find("\n## ") != std::string_view::npos ||
@@ -234,7 +403,7 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
         text.find("\n2. ") != std::string_view::npos ||
         text.find("\n- ") != std::string_view::npos ||
         text.find("\n* ") != std::string_view::npos ||
-        text.find("**") != std::string_view::npos) {
+        hasMarkdownBold(text)) {
         return false;
     }
 
@@ -257,9 +426,7 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
         return true;
     }
 
-    // 3. Multi-line scoring & language token analysis
-    std::istringstream stream((std::string(text)));
-    std::string line;
+    // 3. Multi-line scoring & language token analysis (zero-copy string_view scan)
     size_t lineCount = 0;
     size_t commentLines = 0;
     size_t codeSyntaxLines = 0;
@@ -272,12 +439,18 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
     int cssPoints = 0;
     int htmlPoints = 0;
 
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+    size_t scanPos = 0;
+    while (scanPos <= text.size()) {
+        size_t nlPos = text.find('\n', scanPos);
+        std::string_view line = (nlPos == std::string_view::npos)
+                                    ? text.substr(scanPos)
+                                    : text.substr(scanPos, nlPos - scanPos);
+        scanPos = (nlPos == std::string_view::npos) ? text.size() + 1 : nlPos + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         auto lstart = line.find_first_not_of(" \t");
-        if (lstart == std::string::npos) continue;
+        if (lstart == std::string_view::npos) continue;
         lineCount++;
-        std::string_view lstr = std::string_view(line).substr(lstart);
+        std::string_view lstr = line.substr(lstart);
 
         // Comment detection across languages
         if (lstr.starts_with("//") || lstr.starts_with("/*") || lstr.starts_with("* ") || lstr.starts_with("*/")) {
@@ -440,21 +613,56 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
 size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     ok = false;
     std::string s(url);
+    bool knownScheme = false;
 
     if (s.starts_with("copy://")) {
         s = s.substr(7);
+        knownScheme = true;
     } else if (s.starts_with("copy:")) {
         s = s.substr(5);
+        knownScheme = true;
     } else if (s.starts_with("copy-code://")) {
         s = s.substr(12);
+        knownScheme = true;
     } else if (s.starts_with("copy-code:")) {
         s = s.substr(10);
+        knownScheme = true;
+    } else if (s.starts_with("shell-exec://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-copy://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-term://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-fix://")) {
+        s = s.substr(12);
+        knownScheme = true;
+    }
+
+    if (!knownScheme) {
+        return 0;
     }
 
     while (!s.empty() && s.front() == '/') s.erase(s.begin());
 
     auto slashPos = s.find('/');
     std::string hostPart = (slashPos != std::string::npos) ? s.substr(0, slashPos) : s;
+
+    auto safeParseULL = [](const std::string& str, size_t& out) noexcept -> bool {
+        if (str.empty()) return false;
+        for (char c : str) {
+            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+        }
+        try {
+            unsigned long long val = std::stoull(str);
+            out = static_cast<size_t>(val);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
 
     // Check if hostPart is an IPv4 dotted quad string (e.g. QUrl turning copy://0 into 0.0.0.0)
     std::stringstream ss(hostPart);
@@ -463,13 +671,9 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     bool allOctetsOk = true;
     while (std::getline(ss, seg, '.')) {
         if (seg.empty() || seg.size() > 3) { allOctetsOk = false; break; }
-        for (char c : seg) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) { allOctetsOk = false; break; }
-        }
-        if (!allOctetsOk) break;
-        unsigned int val = static_cast<unsigned int>(std::stoul(seg));
-        if (val > 255) { allOctetsOk = false; break; }
-        octets.push_back(val);
+        size_t val = 0;
+        if (!safeParseULL(seg, val) || val > 255) { allOctetsOk = false; break; }
+        octets.push_back(static_cast<unsigned int>(val));
     }
     if (allOctetsOk && octets.size() == 4) {
         ok = true;
@@ -483,28 +687,18 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
     if (slashPos != std::string::npos) {
         std::string pathPart = s.substr(slashPos + 1);
         while (!pathPart.empty() && pathPart.front() == '/') pathPart.erase(pathPart.begin());
-        if (!pathPart.empty()) {
-            bool allDigits = true;
-            for (char c : pathPart) {
-                if (!std::isdigit(static_cast<unsigned char>(c))) { allDigits = false; break; }
-            }
-            if (allDigits) {
-                ok = true;
-                return std::stoull(pathPart);
-            }
+        size_t val = 0;
+        if (safeParseULL(pathPart, val)) {
+            ok = true;
+            return val;
         }
     }
 
     // Direct number e.g. "0" or "10"
-    if (!hostPart.empty()) {
-        bool allDigits = true;
-        for (char c : hostPart) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) { allDigits = false; break; }
-        }
-        if (allDigits) {
-            ok = true;
-            return std::stoull(hostPart);
-        }
+    size_t directVal = 0;
+    if (safeParseULL(hostPart, directVal)) {
+        ok = true;
+        return directVal;
     }
 
     // Fallback: extract trailing digits from entire string
@@ -516,9 +710,10 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
             break;
         }
     }
-    if (!tail.empty()) {
+    size_t tailVal = 0;
+    if (safeParseULL(tail, tailVal)) {
         ok = true;
-        return std::stoull(tail);
+        return tailVal;
     }
 
     return 0;
@@ -729,6 +924,26 @@ static int on_leave_block(MD_BLOCKTYPE type, void* detail, void* userdata) {
     return 0;
 }
 
+static bool isSafeUrlScheme(std::string_view url) noexcept {
+    while (!url.empty() && std::isspace(static_cast<unsigned char>(url.front()))) {
+        url.remove_prefix(1);
+    }
+    auto colon = url.find(':');
+    if (colon == std::string_view::npos) {
+        return true; // Relative URL or fragment
+    }
+    // Check if slash/query/fragment appears before colon (relative path containing ':')
+    auto slash = url.find_first_of("/?#");
+    if (slash != std::string_view::npos && slash < colon) {
+        return true;
+    }
+    std::string scheme(url.substr(0, colon));
+    for (char& c : scheme) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return scheme == "http" || scheme == "https" || scheme == "mailto" ||
+           scheme == "copy" || scheme == "copy-code" ||
+           scheme == "shell-exec" || scheme == "shell-copy";
+}
+
 static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
     auto* ctx = static_cast<MdRendererContext*>(userdata);
 
@@ -743,7 +958,12 @@ static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
             auto* a = static_cast<MD_SPAN_A_DETAIL*>(detail);
             ctx->html << "<a href=\"";
             if (a && a->href.text && a->href.size > 0) {
-                escapeHtmlToStream(ctx->html, std::string_view(a->href.text, a->href.size));
+                std::string_view href(a->href.text, a->href.size);
+                if (isSafeUrlScheme(href)) {
+                    escapeHtmlToStream(ctx->html, href);
+                } else {
+                    ctx->html << "#";
+                }
             }
             ctx->html << "\" style=\"color: #38bdf8; text-decoration: underline;\">";
             break;
@@ -752,7 +972,10 @@ static int on_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
             auto* img = static_cast<MD_SPAN_IMG_DETAIL*>(detail);
             ctx->html << "<img src=\"";
             if (img && img->src.text && img->src.size > 0) {
-                escapeHtmlToStream(ctx->html, std::string_view(img->src.text, img->src.size));
+                std::string_view src(img->src.text, img->src.size);
+                if (isSafeUrlScheme(src)) {
+                    escapeHtmlToStream(ctx->html, src);
+                }
             }
             ctx->html << "\" alt=\"";
             break;
@@ -897,28 +1120,56 @@ std::string markdownToHtml(std::string_view markdown, size_t start_code_index, s
     return ctx.html.str();
 }
 
-std::string readFileContents(const std::filesystem::path& path) {
+std::string readFileContents(const std::filesystem::path& path, size_t maxBytes, bool* outOk) {
+    if (outOk) *outOk = false;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec || !std::filesystem::is_regular_file(path, ec) || ec) {
+        return "";
+    }
+    auto fileSize = std::filesystem::file_size(path, ec);
+    if (ec || (maxBytes > 0 && fileSize > maxBytes)) {
+        return "";
+    }
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         return "";
     }
-    return std::string((std::istreambuf_iterator<char>(file)),
-                        std::istreambuf_iterator<char>());
+    std::string content;
+    content.reserve(static_cast<size_t>(fileSize));
+    content.assign((std::istreambuf_iterator<char>(file)),
+                    std::istreambuf_iterator<char>());
+    if (file.bad()) {
+        return "";
+    }
+    if (outOk) *outOk = true;
+    return content;
 }
 
 std::string getCurrentTimestampIso() {
     auto now = std::chrono::system_clock::now();
-    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    if (gmtime_s(&tm_buf, &in_time_t) != 0) return "";
+#else
+    if (!gmtime_r(&in_time_t, &tm_buf)) return "";
+#endif
     std::stringstream ss;
-    ss << std::put_time(std::gmtime(&in_time_t), "%Y-%m-%dT%H:%M:%SZ");
+    ss << std::put_time(&tm_buf, "%Y-%m-%dT%H:%M:%SZ");
     return ss.str();
 }
 
 std::string getCurrentTimeReadable() {
     auto now = std::chrono::system_clock::now();
-    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    if (localtime_s(&tm_buf, &in_time_t) != 0) return "";
+#else
+    if (!localtime_r(&in_time_t, &tm_buf)) return "";
+#endif
     std::stringstream ss;
-    ss << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S");
+    ss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S");
     return ss.str();
 }
 
@@ -1025,7 +1276,12 @@ std::tuple<int, int, int> parseSemver(std::string_view sv) noexcept {
 
     for (char c : sv) {
         if (c >= '0' && c <= '9') {
-            currentVal = currentVal * 10 + (c - '0');
+            int digit = c - '0';
+            if (currentVal > (INT_MAX - digit) / 10) {
+                currentVal = INT_MAX;
+            } else {
+                currentVal = currentVal * 10 + digit;
+            }
             inNumber = true;
         } else if (c == '.') {
             if (partIdx < 3) {
@@ -1060,7 +1316,7 @@ bool isNewerVersion(std::string_view currentVersion, std::string_view candidateV
     return compareSemanticVersions(currentVersion, candidateVersion) < 0;
 }
 
-UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds) {
+UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds, const std::atomic<bool>* cancelFlag) {
     UpdateCheckResult result;
     result.current_version = std::string(ulwai::getVersion());
     result.release_url = "https://github.com/EG1DOTIN/ulwai/releases/latest";
@@ -1082,7 +1338,9 @@ UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds) {
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "ULWAI-Agent/2.0.0");
+    ulwai::net::configureCurlCancellation(curl.get(), cancelFlag);
+    std::string userAgent = "ULWAI-AI-Assistant/" + std::string(ulwai::getVersion());
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, userAgent.c_str());
 
     CURLcode res = curl_easy_perform(curl.get());
     if (res == CURLE_OK) {

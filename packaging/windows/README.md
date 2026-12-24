@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Windows MinGW-w64 Packaging Guide
+# ULWAI AI Assistant — Windows MinGW-w64 Packaging Guide
 
 This directory contains the complete toolset to build and package **portable Windows distributions** and **one-click installers** using **MinGW-w64** (Minimalist GNU for Windows 64-bit).
 
@@ -18,10 +18,10 @@ Unlike Microsoft Visual Studio (MSVC), which is proprietary, requires multi-giga
 
 Running the packaging tools produces:
 
-1. **`ulwai-v2.0.0-windows-x64-portable.zip`**
-   - Self-contained directory containing `ulw-ai-agent.exe`, `ulwai-cli.exe`, and all runtime dependencies (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `platforms/qwindows.dll`, `libcurl.dll`).
-   - The user extracts the `.zip` anywhere (Desktop, USB drive, Program Files) and double-clicks `ulw-ai-agent.exe` to run.
-2. **`ULWAI-v2.0.0-windows-setup.exe` (NSIS Installer)**
+1. **`ulwai-v<VERSION>-windows-x64-portable.zip`**
+   - Self-contained directory containing `ulw-ai-assistant.exe`, `ulwai-cli.exe`, and all runtime dependencies (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `platforms/qwindows.dll`, `libcurl.dll`).
+   - The user extracts the `.zip` anywhere (Desktop, USB drive, Program Files) and double-clicks `ulw-ai-assistant.exe` to run.
+2. **`ULWAI-v<VERSION>-windows-setup.exe` (NSIS Installer)**
    - Professional one-click installer.
    - Installs to user directory (`%LOCALAPPDATA%\Programs\ULWAI`) without requiring administrative permissions.
    - Creates Start Menu shortcuts, Desktop icon, and a clean uninstaller in Windows "Installed Apps".
@@ -39,7 +39,7 @@ If you are on a Windows machine with MinGW-w64 and Qt installed:
    ```
 3. The script will:
    - Configure CMake with `-G "MinGW Makefiles"`
-   - Compile `ulw-ai-agent.exe` and `ulwai-cli.exe`
+   - Compile `ulw-ai-assistant.exe` and `ulwai-cli.exe`
    - Run `windeployqt` to automatically collect all Qt DLLs and plugins
    - Create `packaging/dist/ulwai-v2.0.0-windows-x64-portable.zip`
    - (If NSIS is installed) Compile `packaging/dist/ULWAI-v2.0.0-windows-setup.exe`

@@ -17,10 +17,14 @@ class GrokClient : public OpenAIClient {
 public:
     explicit GrokClient(std::string api_key,
                         std::string model = "grok-beta",
-                        std::string endpoint = "https://api.x.ai/v1/chat/completions")
+                        std::string endpoint = "https://api.x.ai/v1/chat/completions",
+                        double temperature = 0.7,
+                        int max_tokens = 2048)
         : OpenAIClient(std::move(api_key),
                        std::move(model),
-                       std::move(endpoint)) {}
+                       std::move(endpoint),
+                       temperature,
+                       max_tokens) {}
 
     [[nodiscard]] std::string name() const noexcept override {
         return "xAI Grok";

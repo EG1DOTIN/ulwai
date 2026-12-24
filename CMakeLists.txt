@@ -1,20 +1,22 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Project Name is configurable (ulw-ai-agent by default)
-set(ULWAI_PROJECT_NAME "ulw-ai-agent" CACHE STRING "Configurable project and binary name")
+# Project Name is configurable (ulw-ai-assistant by default; ulwai is the canonical binary)
+set(ULWAI_PROJECT_NAME "ulw-ai-assistant" CACHE STRING "Configurable project and binary name")
 
 # Single source of truth for versioning: VERSION file
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" ULWAI_VERSION_RAW)
-    string(STRIP "${ULWAI_VERSION_RAW}" ULWAI_VERSION)
-else()
-    set(ULWAI_VERSION "2.0.0")
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    message(FATAL_ERROR "Missing VERSION file at ${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+endif()
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" ULWAI_VERSION_RAW)
+string(STRIP "${ULWAI_VERSION_RAW}" ULWAI_VERSION)
+if(NOT ULWAI_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+")
+    message(FATAL_ERROR "Invalid version '${ULWAI_VERSION}' in VERSION file (expected X.Y.Z)")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 project(${ULWAI_PROJECT_NAME}
     VERSION ${ULWAI_VERSION}
-    DESCRIPTION "Ultra-Lightweight C++ AI Agent (Terminal & Desktop UI under 100MB RAM)"
+    DESCRIPTION "Ultra-Lightweight C++ AI Assistant (Native Terminal & Desktop UI)"
     LANGUAGES C CXX
 )
 
@@ -191,60 +193,46 @@ target_compile_definitions(ulwai_core
         ULWAI_VERSION_PATCH=${PROJECT_VERSION_PATCH}
 )
 
-# Main executable: ulw-ai-agent
-set(APP_SOURCES src/main.cpp)
-
+# Shared GUI static library so desktop sources and Qt AUTOMOC compile only once
 if(GUI_AVAILABLE)
-    list(APPEND APP_SOURCES ${GUI_SOURCES} ${GUI_HEADERS})
-endif()
-
-add_executable(${ULWAI_PROJECT_NAME} ${APP_SOURCES})
-
-target_link_libraries(${ULWAI_PROJECT_NAME}
-    PRIVATE
-        ulwai_core
-)
-
-if(GUI_AVAILABLE)
-    set_target_properties(${ULWAI_PROJECT_NAME} PROPERTIES
+    add_library(ulwai_gui STATIC ${GUI_SOURCES} ${GUI_HEADERS})
+    set_target_properties(ulwai_gui PROPERTIES
         AUTOMOC ON
         AUTORCC ON
         AUTOUIC ON
     )
+    target_link_libraries(ulwai_gui
+        PUBLIC
+            ulwai_core
+            ${QT_LIBRARIES}
+    )
+    target_compile_definitions(ulwai_gui PUBLIC ULWAI_ENABLE_GUI)
+endif()
+
+# Secondary executable: ulw-ai-assistant
+add_executable(${ULWAI_PROJECT_NAME} src/main.cpp)
+
+if(GUI_AVAILABLE)
+    target_link_libraries(${ULWAI_PROJECT_NAME} PRIVATE ulwai_gui)
     if(APPLE)
         set_target_properties(${ULWAI_PROJECT_NAME} PROPERTIES
             MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_BUNDLE_NAME "ULWAI AI Agent"
+            MACOSX_BUNDLE_BUNDLE_NAME "ULWAI AI Assistant"
             MACOSX_BUNDLE_GUI_IDENTIFIER "in.eg1.ulwai"
             MACOSX_BUNDLE_BUNDLE_VERSION "${ULWAI_VERSION}"
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${ULWAI_VERSION}"
         )
     endif()
-    target_link_libraries(${ULWAI_PROJECT_NAME}
-        PRIVATE
-            ${QT_LIBRARIES}
-    )
-    target_compile_definitions(${ULWAI_PROJECT_NAME} PRIVATE ULWAI_ENABLE_GUI)
+else()
+    target_link_libraries(${ULWAI_PROJECT_NAME} PRIVATE ulwai_core)
 endif()
 
-# Short command name executable: ulwai
-add_executable(ulwai ${APP_SOURCES})
-target_link_libraries(ulwai
-    PRIVATE
-        ulwai_core
-)
-
+# Canonical command name executable: ulwai
+add_executable(ulwai src/main.cpp)
 if(GUI_AVAILABLE)
-    set_target_properties(ulwai PROPERTIES
-        AUTOMOC ON
-        AUTORCC ON
-        AUTOUIC ON
-    )
-    target_link_libraries(ulwai
-        PRIVATE
-            ${QT_LIBRARIES}
-    )
-    target_compile_definitions(ulwai PRIVATE ULWAI_ENABLE_GUI)
+    target_link_libraries(ulwai PRIVATE ulwai_gui)
+else()
+    target_link_libraries(ulwai PRIVATE ulwai_core)
 endif()
 
 # Standalone pure-terminal CLI binary: ulwai-cli (Zero Qt dependencies)

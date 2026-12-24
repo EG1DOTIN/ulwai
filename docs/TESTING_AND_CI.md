@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Testing & CI Guide
+# ULWAI AI Assistant — Testing & CI Guide
 
 > **Comprehensive edge-case test catalog, test runner execution steps, and continuous integration specifications.**
 
@@ -54,7 +54,7 @@ To see detailed per-test execution output:
 Expected Output:
 ```
 =================================================
-Running ULWAI AI Agent Comprehensive Test Suite  
+Running ULWAI AI Assistant Comprehensive Test Suite  
 =================================================
 [RUN] Testing Utils Edge Cases...
 [PASS] Utils edge cases passed.
@@ -101,9 +101,9 @@ GitHub Actions automatically builds, verifies, and packages executables across t
 
 | OS Runner | Compiler & Toolchain | Targets Built | Package Format | Post-Merge / Release Action |
 | :--- | :--- | :--- | :--- | :--- |
-| **Ubuntu 24.04** | GCC 14, Qt6, CMake 3.20+ | Desktop GUI (`ulwai`, `ulw-ai-agent`), CLI (`ulwai-cli`), Tests | `ulwai-v<VER>-linux-x86_64.tar.gz` | CTest verification, artifact upload, auto-published to GitHub Release |
-| **macOS 14** | AppleClang 15, Homebrew Qt6 & curl | Desktop GUI (`ulwai`, `ulw-ai-agent`), CLI (`ulwai-cli`), Tests | `ulwai-v<VER>-macos.tar.gz` | CTest verification, artifact upload, auto-published to GitHub Release |
-| **Windows 2022** | MSVC 19.3x, Qt 6.7.2, vcpkg curl | Desktop GUI (`ulwai.exe`, `ulw-ai-agent.exe`), CLI (`ulwai-cli.exe`), Tests | `ulwai-v<VER>-windows-x64.zip` (self-contained with `windeployqt` & `libcurl.dll`) | CTest verification, artifact upload, auto-published to GitHub Release |
+| **Ubuntu 24.04** | GCC 14, Qt6, CMake 3.20+ | Desktop GUI (`ulwai`, `ulw-ai-assistant`), CLI (`ulwai-cli`), Tests | `ulwai-v<VER>-linux-x86_64.tar.gz` | CTest verification, artifact upload, auto-published to GitHub Release |
+| **macOS 14** | AppleClang 15, Homebrew Qt6 & curl | Desktop GUI (`ulwai`, `ulw-ai-assistant`), CLI (`ulwai-cli`), Tests | `ulwai-v<VER>-macos.tar.gz` | CTest verification, artifact upload, auto-published to GitHub Release |
+| **Windows 2022** | MSVC 19.3x, Qt 6.7.2, vcpkg curl | Desktop GUI (`ulwai.exe`, `ulw-ai-assistant.exe`), CLI (`ulwai-cli.exe`), Tests | `ulwai-v<VER>-windows-x64.zip` (self-contained with `windeployqt` & `libcurl.dll`) | CTest verification, artifact upload, auto-published to GitHub Release |
 
 ### Automated Pipeline Flow:
 1. **Pull Requests (`pull_request: branches: [main]`):**

@@ -15,13 +15,11 @@
 namespace ulwai {
 
 #ifndef ULWAI_VERSION_STRING
-#define ULWAI_VERSION_STRING "2.0.0"
+#error "ULWAI_VERSION_STRING must be defined by CMake from the root VERSION file"
 #endif
 
-#ifndef ULWAI_VERSION_MAJOR
-#define ULWAI_VERSION_MAJOR 2
-#define ULWAI_VERSION_MINOR 0
-#define ULWAI_VERSION_PATCH 0
+#if !defined(ULWAI_VERSION_MAJOR) || !defined(ULWAI_VERSION_MINOR) || !defined(ULWAI_VERSION_PATCH)
+#error "ULWAI_VERSION_MAJOR/MINOR/PATCH must be defined by CMake from the root VERSION file"
 #endif
 
 inline constexpr std::string_view kVersion = ULWAI_VERSION_STRING;

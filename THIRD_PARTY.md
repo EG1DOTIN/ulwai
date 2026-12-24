@@ -1,6 +1,6 @@
 # Third-Party Libraries and Dependencies
 
-ULWAI AI Agent adheres to a strict zero-bloat philosophy. External dependencies are kept to an absolute minimum to ensure:
+ULWAI AI Assistant adheres to a strict zero-bloat philosophy. External dependencies are kept to an absolute minimum to ensure:
 - Sub-100 MB RAM usage in GUI mode and sub-15 MB RAM in CLI mode.
 - Fast, reproducible, zero-setup builds across Linux, Windows, and macOS.
 - Independent operation of the terminal client (`ulwai-cli`) with zero GUI/Qt dependencies.
@@ -51,7 +51,7 @@ Below is the complete inventory of third-party libraries and tools used in ULWAI
 - **License:** LGPLv3 (GNU Lesser General Public License - 100% Free & Open Source)
 - **Author:** The Qt Company and contributors
 - **Role in ULWAI:**
-  - Powers the desktop graphical user interface executable (`ulwai` / `ulw-ai-agent`).
+  - Powers the desktop graphical user interface executable (`ulwai` / `ulw-ai-assistant`).
   - Provides rich text rendering (`QTextBrowser`), dark theme styling (`QSS`), session sidebar (`QListWidget`), and modal settings (`QDialog`).
   - **Licensing Compliance:** ULWAI links dynamically against system or official Qt libraries under the free and open-source **LGPLv3**. No commercial license, paid agreement, or proprietary Qt fee is used or required.
   - **Zero-GUI Modularity:** The standalone terminal client binary (`ulwai-cli`) and `ulwai_core` library do **not** link against or require Qt in any way.

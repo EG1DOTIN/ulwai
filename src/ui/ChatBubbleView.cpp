@@ -97,7 +97,7 @@ void ChatBubbleView::renderSession(const ChatSession& session) {
     renderFromCache();
 }
 
-QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
+QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg, size_t messageIndex) {
     QString html;
     size_t codeOffset = currentCodeBlocks_.size();
     if (msg.role == Role::User) {
@@ -109,20 +109,46 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
     } else if (msg.role == Role::Assistant) {
         html.append("<div class='message-row'>");
         html.append("<div class='assistant-bubble'>");
-        html.append("<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI <span class='time-label'>" +
-                    QString::fromStdString(msg.timestamp) + "</span></div>");
+        std::string assistantLabel = utils::formatAssistantLabel(msg.engine, msg.model, activeSessionId_);
+        html.append("<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> " +
+                    QString::fromStdString(utils::escapeHtml(assistantLabel)) +
+                    " <span class='time-label'>" +
+                    QString::fromStdString(utils::escapeHtml(msg.timestamp)) + "</span></div>");
 
         if (msg.is_shell_command) {
             std::string cmd = utils::stripShellMarkdown(msg.content);
+            size_t cmdIdx = currentShellCommands_.size();
+            currentShellCommands_.push_back({messageIndex, cmd, msg.shell_command_output});
+            const bool isInteractive = utils::isInteractiveShellCommand(cmd);
+            const bool hasFailure = !msg.shell_command_output.empty() &&
+                ((msg.shell_command_output.find("[Exit code:") != std::string::npos &&
+                  msg.shell_command_output.find("[Exit code: 0]") == std::string::npos) ||
+                 msg.shell_command_output.find("not found") != std::string::npos ||
+                 msg.shell_command_output.find("Failed to start") != std::string::npos ||
+                 msg.shell_command_output.find("[Process crashed]") != std::string::npos);
+
             html.append("<table class='shell-box' width='100%' cellpadding='0' cellspacing='0'>");
             html.append("<tr><td class='shell-cell'>");
-            html.append("<div class='shell-title'>⚡ Generated Shell Command</div>");
+            html.append("<div class='shell-title'>⚡ Generated Shell Command");
+            if (isInteractive) {
+                html.append(" <span style='color: #fbbf24; font-weight: normal; font-size: 0.9em;'>(interactive / TTY recommended)</span>");
+            }
+            html.append("</div>");
             html.append("<div class='shell-cmd'>" + QString::fromStdString(utils::escapeHtml(cmd)) + "</div>");
             html.append("<div style='margin-top: 8px;'>");
-            html.append("<a href='shell-exec://" + QString::fromStdString(utils::urlEncode(cmd)) +
-                        "' class='copy-btn-link' style='color: #10a37f; margin-right: 12px;'>[▶ Execute]</a>");
-            html.append("<a href='shell-copy://" + QString::fromStdString(utils::urlEncode(cmd)) +
+            html.append("<a href='shell-exec://" + QString::number(cmdIdx) +
+                        "' class='copy-btn-link' style='color: #10a37f;'>[▶ Execute]</a>");
+            html.append("&nbsp;&nbsp;&nbsp;");
+            html.append("<a href='shell-term://" + QString::number(cmdIdx) +
+                        "' class='copy-btn-link' style='color: #f59e0b;'>[🖥 Open in Terminal]</a>");
+            html.append("&nbsp;&nbsp;&nbsp;");
+            html.append("<a href='shell-copy://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #38bdf8;'>[📋 Copy Command]</a>");
+            if (hasFailure) {
+                html.append("&nbsp;&nbsp;&nbsp;");
+                html.append("<a href='shell-fix://" + QString::number(cmdIdx) +
+                            "' class='copy-btn-link' style='color: #f87171;'>[↻ Fix with AI]</a>");
+            }
             html.append("</div>");
 
             if (!msg.shell_command_output.empty()) {
@@ -142,6 +168,7 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
 
 void ChatBubbleView::renderFromCache() {
     currentCodeBlocks_.clear();
+    currentShellCommands_.clear();
 
     QString html;
     html.append("<html><head></head><body>");
@@ -149,7 +176,7 @@ void ChatBubbleView::renderFromCache() {
     if (cachedMessages_.empty()) {
         html.append("<div style='text-align: center; margin-top: 80px; color: #71717a;'>");
         html.append("<h2 style='color: #d4d4d8;'>How can I help you today?</h2>");
-        html.append("<p style='color: #a1a1aa;'>ULWAI is an ultra-lightweight AI agent working under 100MB RAM.</p>");
+        html.append("<p style='color: #a1a1aa;'>ULWAI is an ultra-lightweight native C++20 AI assistant (~40–90 MB typical RAM).</p>");
         html.append("<p style='font-size: 11px; color: #52525b; margin-top: 12px;'>Tip: Use Ctrl + Mouse Scroll to zoom in/out.</p>");
         html.append("</div>");
         html.append("</body></html>");
@@ -158,8 +185,8 @@ void ChatBubbleView::renderFromCache() {
     }
 
     if (sortLatestFirst_) {
-        for (auto it = cachedMessages_.rbegin(); it != cachedMessages_.rend(); ++it) {
-            html.append(formatMessageHtml(*it));
+        for (size_t i = cachedMessages_.size(); i > 0; --i) {
+            html.append(formatMessageHtml(cachedMessages_[i - 1], i - 1));
         }
     } else {
         // Chronological order (oldest at top, latest at bottom, like ChatGPT)
@@ -167,7 +194,7 @@ void ChatBubbleView::renderFromCache() {
             if (i + 1 == cachedMessages_.size()) {
                 html.append("<a name='latest_msg'></a>");
             }
-            html.append(formatMessageHtml(cachedMessages_[i]));
+            html.append(formatMessageHtml(cachedMessages_[i], i));
         }
     }
 
@@ -184,10 +211,26 @@ void ChatBubbleView::renderFromCache() {
             });
         }
     }
+}
 
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
+void ChatBubbleView::updateMessageShellOutputLive(size_t messageIndex, const std::string& output) {
+    if (messageIndex >= cachedMessages_.size()) return;
+    cachedMessages_[messageIndex].is_shell_command = true;
+    cachedMessages_[messageIndex].shell_command_output = output;
+
+    auto* sb = verticalScrollBar();
+    const bool followScroll = sortLatestFirst_
+        ? (sb->value() <= 40)
+        : ((sb->maximum() - sb->value()) <= 40);
+    const int savedScroll = sb->value();
+
+    renderFromCache();
+
+    if (followScroll) {
+        sb->setValue(sortLatestFirst_ ? 0 : sb->maximum());
+    } else {
+        sb->setValue(std::min(savedScroll, sb->maximum()));
+    }
 }
 
 void ChatBubbleView::appendMessage(const ChatMessage& msg) {
@@ -198,8 +241,9 @@ void ChatBubbleView::appendMessage(const ChatMessage& msg) {
         return;
     }
 
+    size_t msgIndex = cachedMessages_.size();
     cachedMessages_.push_back(msg);
-    QString msgHtml = formatMessageHtml(msg);
+    QString msgHtml = formatMessageHtml(msg, msgIndex);
 
     QTextCursor cursor = textCursor();
     if (sortLatestFirst_) {
@@ -214,44 +258,30 @@ void ChatBubbleView::appendMessage(const ChatMessage& msg) {
             verticalScrollBar()->setValue(verticalScrollBar()->maximum());
         });
     }
-
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
 }
 
 void ChatBubbleView::startStreamingMessage() {
     isStreaming_ = true;
     streamingBuffer_.clear();
 
+    const QString headerHtml =
+        "<div class='message-row'><div class='assistant-bubble'>"
+        "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
+        "</div></div>";
+
+    QTextCursor cursor(document());
     if (sortLatestFirst_) {
-        QString current = toHtml();
-        int bodyPos = current.indexOf("<body");
-        if (bodyPos != -1) {
-            int closeTag = current.indexOf(">", bodyPos);
-            if (closeTag != -1) {
-                current.insert(closeTag + 1,
-                    "<div class='message-row'><div class='assistant-bubble'>"
-                    "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
-                    "<div id='stream-content'></div></div></div>");
-                setHtml(current);
-            }
-        }
-        streamCursor_ = textCursor();
-        streamCursor_.movePosition(QTextCursor::Start);
-        streamCursor_.movePosition(QTextCursor::Down, QTextCursor::MoveAnchor, 2);
+        cursor.movePosition(QTextCursor::Start);
+        cursor.insertHtml(headerHtml);
+        cursor.movePosition(QTextCursor::PreviousCharacter);
+        streamCursor_ = cursor;
+        streamCursor_.movePosition(QTextCursor::EndOfBlock);
         verticalScrollBar()->setValue(0);
     } else {
-        QString current = toHtml();
-        if (current.contains("</body>")) {
-            current.replace("</body>",
-                "<div class='message-row'><div class='assistant-bubble'>"
-                "<div class='avatar-label avatar-assistant'><span class='avatar-icon'>✦</span> ULWAI AI (generating...)</div>"
-                "<div id='stream-content'></div></div></div></body>");
-            setHtml(current);
-        }
-        streamCursor_ = textCursor();
-        streamCursor_.movePosition(QTextCursor::End);
+        cursor.movePosition(QTextCursor::End);
+        cursor.insertHtml(headerHtml);
+        cursor.movePosition(QTextCursor::End);
+        streamCursor_ = cursor;
         verticalScrollBar()->setValue(verticalScrollBar()->maximum());
     }
 }
@@ -260,12 +290,16 @@ void ChatBubbleView::appendStreamingToken(const QString& token) {
     if (!isStreaming_) return;
     streamingBuffer_.append(token);
 
+    // Only auto-scroll if the user is already near the bottom (or top in latest-first mode)
+    auto* sb = verticalScrollBar();
+    const bool followScroll = sortLatestFirst_
+        ? (sb->value() <= 40)
+        : ((sb->maximum() - sb->value()) <= 40);
+
     streamCursor_.insertText(token);
 
-    if (sortLatestFirst_) {
-        verticalScrollBar()->setValue(0);
-    } else {
-        verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+    if (followScroll) {
+        sb->setValue(sortLatestFirst_ ? 0 : sb->maximum());
     }
 }
 
@@ -291,16 +325,39 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
     if (scheme == "http" || scheme == "https") {
         QDesktopServices::openUrl(link);
     } else if (scheme == "shell-exec") {
-        emit shellCommandConfirmed(link.toString().mid(13)); // strip 'shell-exec://'
-    } else if (scheme == "shell-copy") {
-        QString raw = link.toString().mid(13); // strip 'shell-copy://'
-        QString cmd = QUrl::fromPercentEncoding(raw.toUtf8());
-        auto* cb = QApplication::clipboard();
-        if (cb) {
-            cb->setText(cmd, QClipboard::Clipboard);
-            cb->setText(cmd, QClipboard::Selection);
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            const auto& ref = currentShellCommands_[idx];
+            emit shellCommandConfirmed(ref.messageIndex, QString::fromStdString(ref.command));
         }
-        QToolTip::showText(QCursor::pos(), "✔ Copied shell command to clipboard!", this, QRect(), 2000);
+    } else if (scheme == "shell-term") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            const auto& ref = currentShellCommands_[idx];
+            emit shellOpenInTerminalRequested(ref.messageIndex, QString::fromStdString(ref.command));
+        }
+    } else if (scheme == "shell-fix") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            const auto& ref = currentShellCommands_[idx];
+            emit shellFixWithAiRequested(ref.messageIndex,
+                                         QString::fromStdString(ref.command),
+                                         QString::fromStdString(ref.output));
+        }
+    } else if (scheme == "shell-copy") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            QString cmd = QString::fromStdString(currentShellCommands_[idx].command);
+            auto* cb = QApplication::clipboard();
+            if (cb) {
+                cb->setText(cmd, QClipboard::Clipboard);
+            }
+            QToolTip::showText(QCursor::pos(), "✔ Copied shell command to clipboard!", this, QRect(), 2000);
+        }
     } else if (scheme == "copy" || scheme == "copy-code") {
         bool ok = false;
         size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
@@ -309,7 +366,6 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
             auto* cb = QApplication::clipboard();
             if (cb) {
                 cb->setText(code, QClipboard::Clipboard);
-                cb->setText(code, QClipboard::Selection);
             }
             QToolTip::showText(QCursor::pos(), "✔ Copied code to clipboard!", this, QRect(), 2500);
             emit codeCopied(code);

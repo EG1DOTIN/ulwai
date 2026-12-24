@@ -14,6 +14,7 @@
 #include <QRadioButton>
 #include <QHBoxLayout>
 #include <QThread>
+#include <QProcess>
 #include <atomic>
 #include "ulwai/Config.hpp"
 #include "ulwai/ConversationManager.hpp"
@@ -38,6 +39,7 @@ public:
     AiWorker(std::shared_ptr<IApiClient> client,
              std::vector<ChatMessage> messages,
              std::string systemPrompt,
+             bool streamOutput = true,
              QObject* parent = nullptr);
 
     void cancel();
@@ -53,6 +55,21 @@ private:
     std::shared_ptr<IApiClient> client_;
     std::vector<ChatMessage> messages_;
     std::string systemPrompt_;
+    bool streamOutput_{true};
+    std::atomic<bool> cancelled_{false};
+};
+
+class UpdateCheckWorker : public QThread {
+    Q_OBJECT
+public:
+    explicit UpdateCheckWorker(long timeoutSeconds, QObject* parent = nullptr);
+    void cancel() noexcept { cancelled_.store(true, std::memory_order_relaxed); }
+signals:
+    void checkFinished(const ulwai::UpdateCheckResult& result);
+protected:
+    void run() override;
+private:
+    long timeoutSeconds_;
     std::atomic<bool> cancelled_{false};
 };
 
@@ -83,7 +100,9 @@ private slots:
     void onSettingsRequested();
     void onAboutRequested();
     void onExportRequested();
-    void onShellCommandConfirmed(const QString& command);
+    void onShellCommandConfirmed(size_t messageIndex, const QString& command);
+    void onShellOpenInTerminalRequested(size_t messageIndex, const QString& command);
+    void onShellFixWithAiRequested(size_t messageIndex, const QString& command, const QString& output);
 
     void onTokenReceived(const QString& token);
     void onWorkerFinished(const QString& fullText, const QString& error);
@@ -112,6 +131,8 @@ private:
     QPushButton* searchWholeWordBtn_{nullptr};
     QPushButton* searchRegexBtn_{nullptr};
     QLabel* memoryLabel_{nullptr};
+    QLabel* topBarLogo_{nullptr};
+    QPixmap topBarLogoSource_;
     QWidget* topBar_{nullptr};
     QHBoxLayout* topBarLayout_{nullptr};
     QPushButton* aboutBtn_{nullptr};
@@ -127,13 +148,28 @@ private:
     std::string attachedFileContent_;
 
     AiWorker* currentWorker_{nullptr};
+    AssistantMode activeRequestMode_{AssistantMode::Chat};
+    std::string activeRequestEngine_;
+    std::string activeRequestModel_;
     std::string accumulatedStreamText_;
     bool isGenerating_{false};
     int zoomDeltaAccumulator_{0};
+    UpdateCheckWorker* updateWorker_{nullptr};
+    QTimer* zoomSaveTimer_{nullptr};
+    QProcess* activeShellProcess_{nullptr};
+    size_t activeShellMessageIndex_{0};
+    std::string activeShellOutput_;
+    bool activeShellTruncated_{false};
+    QTimer* shellFlushTimer_{nullptr};
+    bool shellOutputDirty_{false};
+
+    void stopActiveShellProcess();
+    void flushShellOutputLive();
+    void submitPromptInternal(const QString& promptText, AssistantMode mode);
 
     void setupUi();
     void refreshActiveSessionView();
-    [[nodiscard]] AgentMode getSelectedMode() const noexcept;
+    [[nodiscard]] AssistantMode getSelectedMode() const noexcept;
 };
 
 } // namespace ulwai::ui

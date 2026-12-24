@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ulwai/IApiClient.hpp"
+#include <atomic>
 #include <string>
 
 namespace ulwai {
@@ -23,8 +24,13 @@ public:
         return "DuckDuckGo";
     }
 
+    void setCancelFlag(const std::atomic<bool>* flag) noexcept override {
+        cancel_flag_ = flag;
+    }
+
 private:
     std::string endpoint_;
+    const std::atomic<bool>* cancel_flag_{nullptr};
 };
 
 } // namespace ulwai

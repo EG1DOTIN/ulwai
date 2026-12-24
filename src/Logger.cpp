@@ -32,7 +32,27 @@ std::ofstream g_logFile;
 std::filesystem::path g_logDir;
 std::filesystem::path g_appLogPath;
 std::filesystem::path g_crashLogPath;
-std::atomic<bool> g_initialized{false};
+char g_crashLogPathBuf[1024]{};
+bool g_initialized = false;
+constexpr std::uintmax_t kMaxLogSizeBytes = 5ULL * 1024ULL * 1024ULL; // 5 MB rotation threshold
+
+void rotateLogIfNeededLocked() {
+    std::error_code ec;
+    if (std::filesystem::exists(g_appLogPath, ec) && !ec) {
+        auto sz = std::filesystem::file_size(g_appLogPath, ec);
+        if (!ec && sz >= kMaxLogSizeBytes) {
+            if (g_logFile.is_open()) {
+                g_logFile.close();
+            }
+            std::filesystem::path backup = g_appLogPath;
+            backup += ".1";
+            std::filesystem::remove(backup, ec);
+            ec.clear();
+            std::filesystem::rename(g_appLogPath, backup, ec);
+            g_logFile.open(g_appLogPath, std::ios::out | std::ios::app);
+        }
+    }
+}
 
 const char* levelToString(LogLevel level) noexcept {
     switch (level) {
@@ -95,8 +115,8 @@ void safeWriteNum(int fd, long num) noexcept {
 }
 
 void crashSignalHandler(int sig, siginfo_t* info, void* /*ucontext*/) {
-    // Open crash.log directly with low-level syscalls (signal-safe)
-    const char* path = g_crashLogPath.c_str();
+    // Open crash.log directly with low-level syscalls using pre-copied static path buffer (signal-safe)
+    const char* path = g_crashLogPathBuf[0] != '\0' ? g_crashLogPathBuf : "crash.log";
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) {
         fd = STDERR_FILENO;
@@ -165,15 +185,21 @@ void initLogging(const std::filesystem::path& logDir) {
 
     g_appLogPath = g_logDir / "app.log";
     g_crashLogPath = g_logDir / "crash.log";
+    std::string crashPathStr = g_crashLogPath.string();
+    std::strncpy(g_crashLogPathBuf, crashPathStr.c_str(), sizeof(g_crashLogPathBuf) - 1);
+    g_crashLogPathBuf[sizeof(g_crashLogPathBuf) - 1] = '\0';
 
-    g_logFile.open(g_appLogPath, std::ios::out | std::ios::app);
+    rotateLogIfNeededLocked();
+    if (!g_logFile.is_open()) {
+        g_logFile.open(g_appLogPath, std::ios::out | std::ios::app);
+    }
     g_initialized = true;
 
     // Log initialization banner
     if (g_logFile.is_open()) {
         g_logFile << "\n"
                   << "=================================================================\n"
-                  << "  ULWAI AI Agent Logging Initialized: " << getTimestampWithMillis() << "\n"
+                  << "  ULWAI AI Assistant Logging Initialized: " << getTimestampWithMillis() << "\n"
                   << "  Log File: " << g_appLogPath.string() << "\n"
                   << "=================================================================\n";
         g_logFile.flush();
@@ -192,8 +218,21 @@ void shutdownLogging() {
 }
 
 void log(LogLevel level, const char* file, int line, const std::string& message) {
-    if (!g_initialized) {
-        initLogging();
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        if (!g_initialized) {
+            g_logDir = platform::getConfigDirectory() / "logs";
+            std::error_code ec;
+            std::filesystem::create_directories(g_logDir, ec);
+            g_appLogPath = g_logDir / "app.log";
+            g_crashLogPath = g_logDir / "crash.log";
+            std::string crashPathStr = g_crashLogPath.string();
+            std::strncpy(g_crashLogPathBuf, crashPathStr.c_str(), sizeof(g_crashLogPathBuf) - 1);
+            g_crashLogPathBuf[sizeof(g_crashLogPathBuf) - 1] = '\0';
+            rotateLogIfNeededLocked();
+            g_logFile.open(g_appLogPath, std::ios::out | std::ios::app);
+            g_initialized = true;
+        }
     }
 
     std::string ts = getTimestampWithMillis();
@@ -209,6 +248,7 @@ void log(LogLevel level, const char* file, int line, const std::string& message)
 
     std::lock_guard<std::mutex> lock(g_logMutex);
     if (g_logFile.is_open()) {
+        rotateLogIfNeededLocked();
         g_logFile << entry;
         if (level == LogLevel::Error || level == LogLevel::Fatal) {
             g_logFile.flush();
@@ -218,9 +258,7 @@ void log(LogLevel level, const char* file, int line, const std::string& message)
 
 void installCrashHandler() {
 #if defined(__linux__) || defined(__APPLE__)
-    if (!g_initialized) {
-        initLogging();
-    }
+    initLogging();
 
     struct sigaction sa{};
     sa.sa_sigaction = crashSignalHandler;
@@ -238,10 +276,12 @@ void installCrashHandler() {
 }
 
 std::filesystem::path getAppLogPath() {
+    std::lock_guard<std::mutex> lock(g_logMutex);
     return g_appLogPath;
 }
 
 std::filesystem::path getCrashLogPath() {
+    std::lock_guard<std::mutex> lock(g_logMutex);
     return g_crashLogPath;
 }
 

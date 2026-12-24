@@ -53,6 +53,8 @@ struct ChatMessage {
     bool is_shell_command{false};
     std::string shell_command_output;
     bool is_code_only{false};
+    std::string engine;
+    std::string model;
 };
 
 struct ChatSession {
@@ -68,7 +70,7 @@ struct ChatSession {
 using StreamCallback = std::function<void(std::string_view token)>;
 using CompletionCallback = std::function<void(const std::string& full_text, const std::string& error)>;
 
-enum class AgentMode {
+enum class AssistantMode {
     Chat,
     Code,
     Shell

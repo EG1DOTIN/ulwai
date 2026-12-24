@@ -10,10 +10,18 @@ if [ ! -d "${BUILD_DIR}" ]; then
     "${SCRIPT_DIR}/build.sh"
 fi
 
-VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.0.0")
+if [ ! -f "${ROOT_DIR}/VERSION" ]; then
+    echo "[ERROR] Missing ${ROOT_DIR}/VERSION file" >&2
+    exit 1
+fi
+VERSION=$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")
+if [ -z "${VERSION}" ]; then
+    echo "[ERROR] ${ROOT_DIR}/VERSION file is empty" >&2
+    exit 1
+fi
 
 echo "=================================================="
-echo " Running ULWAI AI Agent v${VERSION} Test Suite"
+echo " Running ULWAI AI Assistant v${VERSION} Test Suite"
 echo "=================================================="
 
 ctest --test-dir "${BUILD_DIR}" --output-on-failure

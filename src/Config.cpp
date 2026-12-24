@@ -72,7 +72,14 @@ Config::Config() {
     if (env_hf) huggingface.api_key = env_hf;
 
     const char* env_ollama = std::getenv("OLLAMA_HOST");
-    if (env_ollama) ollama.endpoint = std::string(env_ollama) + "/api/chat";
+    if (env_ollama && *env_ollama != '\0') {
+        std::string host(env_ollama);
+        while (!host.empty() && host.back() == '/') host.pop_back();
+        if (host.find("://") == std::string::npos) {
+            host = "http://" + host;
+        }
+        ollama.endpoint = host + "/api/chat";
+    }
 }
 
 bool Config::load(const std::filesystem::path& path) {
@@ -99,11 +106,11 @@ bool Config::load(const std::filesystem::path& path) {
         if (j.contains("system_prompt") && j["system_prompt"].is_string())
             system_prompt = j["system_prompt"].get<std::string>();
         if (j.contains("temperature") && j["temperature"].is_number())
-            temperature = j["temperature"].get<double>();
+            temperature = std::clamp(j["temperature"].get<double>(), 0.0, 2.0);
         if (j.contains("max_tokens") && j["max_tokens"].is_number_integer())
-            max_tokens = j["max_tokens"].get<int>();
+            max_tokens = std::clamp(j["max_tokens"].get<int>(), 1, 131072);
         if (j.contains("history_limit") && j["history_limit"].is_number_integer())
-            history_limit = j["history_limit"].get<int>();
+            history_limit = std::clamp(j["history_limit"].get<int>(), 0, 1000);
         if (j.contains("theme") && j["theme"].is_string())
             theme = j["theme"].get<std::string>();
         if (j.contains("stream_output") && j["stream_output"].is_boolean())
@@ -178,6 +185,17 @@ bool Config::save(const std::filesystem::path& path) const {
     if (!file.is_open()) return false;
 
     file << j.dump(4);
+    file.close();
+    if (file.fail()) return false;
+
+#if !defined(_WIN32)
+    // Protect stored API keys from other local users
+    std::filesystem::permissions(
+        target,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace,
+        ec);
+#endif
     return true;
 }
 

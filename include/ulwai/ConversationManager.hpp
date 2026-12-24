@@ -36,11 +36,14 @@ public:
     void newSession(const std::string& title = "New Conversation");
     [[nodiscard]] bool loadSession(const std::string& sessionId);
     [[nodiscard]] bool saveCurrentSession();
+    [[nodiscard]] bool renameSession(const std::string& sessionId, const std::string& newTitle);
     [[nodiscard]] bool deleteSession(const std::string& sessionId);
 
     [[nodiscard]] std::vector<SessionMetadata> listSessions() const;
 
-    void addMessage(Role role, std::string content, bool isShell = false, std::string shellOutput = "", bool isCode = false);
+    void addMessage(Role role, std::string content, bool isShell = false, std::string shellOutput = "", bool isCode = false,
+                    std::string engine = "", std::string model = "");
+    [[nodiscard]] bool updateMessageShellOutput(size_t messageIndex, std::string output);
     void clearCurrentMessages();
 
     [[nodiscard]] const ChatSession& currentSession() const noexcept {
@@ -68,6 +71,8 @@ private:
 
     void ensureHistoryDirExists();
     void invalidateCache() const noexcept { metadataCacheValid_ = false; } ///< Invalidate metadata cache on any session mutation.
+    void updateMetadataIndexFile() const;
+    [[nodiscard]] bool loadMetadataIndexFile() const;
 };
 
 } // namespace ulwai

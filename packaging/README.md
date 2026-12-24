@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Multi-Platform Portable Packaging Hub
+# ULWAI AI Assistant — Multi-Platform Portable Packaging Hub
 
 This directory contains the complete source code, toolchains, build scripts, and documentation for creating **100% portable, self-contained setups** for **Linux**, **Windows**, and **macOS** that can run from anywhere without complex installations or missing dependencies.
 
@@ -11,11 +11,11 @@ packaging/
 ├── README.md                          # Master packaging guide (this file)
 │
 ├── dist/                              # Output directory for all compiled portable packages
-│   ├── ULWAI-v2.0.0-x86_64.AppImage   # Linux AppImage (runs on all Linux distros)
-│   ├── ulwai-v2.0.0-linux-x86_64-...  # Linux Portable Tarball
-│   ├── ulwai-v2.0.0-windows-x64-...   # Windows Portable ZIP (MinGW-w64)
-│   ├── ULWAI-v2.0.0-macos.dmg         # macOS Drag-and-Drop Disk Image
-│   ├── ulwai-v2.0.0-macos-portable... # macOS Portable Tarball (App + CLI)
+│   ├── ULWAI-v<VERSION>-x86_64.AppImage   # Linux AppImage (runs on all Linux distros)
+│   ├── ulwai-v<VERSION>-linux-x86_64-...  # Linux Portable Tarball
+│   ├── ulwai-v<VERSION>-windows-x64-...   # Windows Portable ZIP (MinGW-w64)
+│   ├── ULWAI-v<VERSION>-macos.dmg         # macOS Drag-and-Drop Disk Image
+│   ├── ulwai-v<VERSION>-macos-portable... # macOS Portable Tarball (App + CLI)
 │   └── SHA256SUMS.txt                 # Cryptographic verification hashes
 │
 ├── linux/                             # Linux Portable Setup (AppImage & Tarball)

@@ -1,9 +1,9 @@
 /**
  * @file main.cpp
- * @brief Unified Dual-Mode Entry Point for ULWAI AI Agent.
+ * @brief Unified Dual-Mode Entry Point for ULWAI AI Assistant.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   This is the primary binary entry point for the standard `ulwai` and `ulw-ai-agent` executables.
+ *   This is the primary binary entry point for the standard `ulwai` and `ulw-ai-assistant` executables.
  *   It provides automatic dual-mode execution (Desktop GUI vs. Terminal CLI) based on command-line
  *   flags, environment capabilities, and display availability:
  *
@@ -33,6 +33,7 @@
 #include "ulwai/cli/CliRunner.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
+#include "ulwai/CurlRaii.hpp"
 
 #include <iostream>
 #include <cstdlib>
@@ -83,7 +84,10 @@ static void installQtMessageHandler() {
 #endif
 
 int main(int argc, char* argv[]) {
-    // 0. Initialize logging and install crash signal handlers (SIGSEGV, SIGABRT, etc.)
+    // 0. Initialize libcurl globally on main thread before any worker threads start
+    ulwai::net::CurlGlobalGuard curlGuard;
+
+    // 1. Initialize logging and install crash signal handlers (SIGSEGV, SIGABRT, etc.)
     ulwai::initLogging();
     ulwai::installCrashHandler();
     ULWAI_LOG_INFO("ULWAI v" + std::string(ulwai::getVersion()) + " initializing (process ID: " + std::to_string(getpid()) + ")");

@@ -25,7 +25,7 @@ class Config {
 public:
     Config();
 
-    std::string app_name{"ulw-ai-agent"};
+    std::string app_name{"ulw-ai-assistant"};
     std::string default_engine{"pollinations"};
     std::string system_prompt;
     double temperature{0.7};

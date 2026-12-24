@@ -1,6 +1,6 @@
 @echo off
 REM ==============================================================================
-REM ULWAI AI Agent - Native Windows MinGW-w64 Build & Packaging Script
+REM ULWAI AI Assistant - Native Windows MinGW-w64 Build & Packaging Script
 REM Builds standalone binaries, bundles Qt DLLs, and creates portable ZIP + Installer.
 REM ==============================================================================
 
@@ -12,14 +12,19 @@ set "BUILD_DIR=%ROOT_DIR%\build-mingw"
 set "STAGE_DIR=%ROOT_DIR%\build\windows-stage"
 set "DIST_DIR=%ROOT_DIR%\packaging\dist"
 
-if exist "%ROOT_DIR%\VERSION" (
-    set /p VERSION=<"%ROOT_DIR%\VERSION"
-) else (
-    set "VERSION=2.0.0"
+if not exist "%ROOT_DIR%\VERSION" (
+    echo [ERROR] Missing %ROOT_DIR%\VERSION file
+    exit /b 1
+)
+set /p VERSION=<"%ROOT_DIR%\VERSION"
+set "VERSION=%VERSION: =%"
+if "%VERSION%"=="" (
+    echo [ERROR] %ROOT_DIR%\VERSION file is empty
+    exit /b 1
 )
 
 echo =================================================================
-echo  Packaging ULWAI AI Agent v%VERSION% (Windows MinGW-w64)
+echo  Packaging ULWAI AI Assistant v%VERSION% (Windows MinGW-w64)
 echo =================================================================
 
 REM 1. Configure and Build
@@ -48,7 +53,7 @@ if exist "%STAGE_DIR%" rmdir /s /q "%STAGE_DIR%"
 mkdir "%STAGE_DIR%"
 if not exist "%DIST_DIR%" mkdir "%DIST_DIR%"
 
-copy "%BUILD_DIR%\ulw-ai-agent.exe" "%STAGE_DIR%\" >nul
+copy "%BUILD_DIR%\ulw-ai-assistant.exe" "%STAGE_DIR%\" >nul
 copy "%BUILD_DIR%\ulwai.exe" "%STAGE_DIR%\" >nul
 copy "%BUILD_DIR%\ulwai-cli.exe" "%STAGE_DIR%\" >nul
 copy "%ROOT_DIR%\README.md" "%STAGE_DIR%\" >nul
@@ -62,7 +67,7 @@ REM 3. Deploy Qt Dependencies via windeployqt
 echo [3/4] Running windeployqt to bundle runtime DLLs...
 where windeployqt >nul 2>nul
 if %ERRORLEVEL% equ 0 (
-    windeployqt --release --no-translations --compiler-runtime "%STAGE_DIR%\ulw-ai-agent.exe"
+    windeployqt --release --no-translations --compiler-runtime "%STAGE_DIR%\ulw-ai-assistant.exe"
 ) else (
     echo [WARNING] windeployqt not found in PATH. Ensure Qt bin directory is in PATH.
 )

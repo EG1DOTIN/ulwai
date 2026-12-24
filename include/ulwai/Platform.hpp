@@ -20,6 +20,8 @@ namespace ulwai::platform {
 [[nodiscard]] std::filesystem::path getDefaultConfigFilePath();
 
 [[nodiscard]] int executeCommand(const std::string& command, std::string& output);
+[[nodiscard]] bool openCommandInTerminal(const std::string& command);
+[[nodiscard]] std::string getSystemEnvironmentSummary();
 void copyToClipboard(const std::string& text);
 void openFileInDefaultEditor(const std::filesystem::path& path);
 void initConsole();

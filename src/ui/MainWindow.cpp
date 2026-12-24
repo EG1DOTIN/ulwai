@@ -3,7 +3,7 @@
  * @brief Primary Desktop GUI Application Window, Layouts & Async Worker Thread.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   Implements the core desktop user interface for ULWAI (`ulwai` and `ulw-ai-agent`).
+ *   Implements the core desktop user interface for ULWAI (`ulwai` and `ulw-ai-assistant`).
  *   Constructs the full visual layout including the conversation sidebar, chat view,
  *   engine/model pickers, prompt input box, and real-time status bar.
  *
@@ -48,6 +48,8 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPointer>
+#include <QScreen>
+#include <QStyle>
 #include <fstream>
 #include <filesystem>
 
@@ -90,11 +92,13 @@ void PromptInputEdit::keyPressEvent(QKeyEvent* event) {
 AiWorker::AiWorker(std::shared_ptr<IApiClient> client,
                    std::vector<ChatMessage> messages,
                    std::string systemPrompt,
+                   bool streamOutput,
                    QObject* parent)
     : QThread(parent),
       client_(std::move(client)),
       messages_(std::move(messages)),
-      systemPrompt_(std::move(systemPrompt)) {}
+      systemPrompt_(std::move(systemPrompt)),
+      streamOutput_(streamOutput) {}
 
 void AiWorker::cancel() {
     cancelled_ = true;
@@ -102,9 +106,18 @@ void AiWorker::cancel() {
 
 void AiWorker::run() {
     if (!client_) {
-        emit finished("", "Client not initialized");
+        if (!cancelled_) {
+            emit finished("", "Client not initialized");
+        }
         return;
     }
+
+    struct CancelFlagReset {
+        IApiClient* c;
+        ~CancelFlagReset() { if (c) c->setCancelFlag(nullptr); }
+    } resetGuard{client_.get()};
+
+    client_->setCancelFlag(&cancelled_);
 
     auto onToken = [this](std::string_view token) {
         if (!cancelled_) {
@@ -113,27 +126,74 @@ void AiWorker::run() {
     };
 
     try {
-        std::string full = client_->chat(messages_, systemPrompt_, onToken);
+        std::string full = streamOutput_
+            ? client_->chat(messages_, systemPrompt_, onToken)
+            : client_->chat(messages_, systemPrompt_, nullptr);
         if (!cancelled_) {
             emit finished(QString::fromStdString(full), "");
         }
     } catch (const std::exception& e) {
-        emit finished("", QString::fromStdString(e.what()));
+        if (!cancelled_) {
+            emit finished("", QString::fromStdString(e.what()));
+        }
     }
 }
+
+// ─── UpdateCheckWorker ────────────────────────────────────────────────────────
+UpdateCheckWorker::UpdateCheckWorker(long timeoutSeconds, QObject* parent)
+    : QThread(parent), timeoutSeconds_(timeoutSeconds) {}
+
+void UpdateCheckWorker::run() {
+    auto res = ulwai::utils::checkForUpdatesOnline(timeoutSeconds_, &cancelled_);
+    if (!cancelled_.load(std::memory_order_relaxed)) {
+        emit checkFinished(res);
+    }
+}
+
+namespace {
+std::filesystem::path resolveResourcePath(const std::string& relativePath) {
+    if (std::filesystem::exists(relativePath)) {
+        return relativePath;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    std::vector<std::filesystem::path> candidates = {
+        std::filesystem::path(appDir.toStdString()) / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / "Resources" / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / "share" / "ulwai" / relativePath,
+    };
+    for (const auto& c : candidates) {
+        std::error_code ec;
+        if (std::filesystem::exists(c, ec) && !ec) {
+            return c;
+        }
+    }
+    return {};
+}
+} // namespace
 
 // ─── MainWindow ───────────────────────────────────────────────────────────────
 MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidget* parent)
     : QMainWindow(parent), config_(config), conversation_(conversation)
 {
     QString ver = QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size()));
-    setWindowTitle(QString::fromStdString(config_.app_name) + " v" + ver + " – Ultra-Lightweight AI Agent");
-    if (std::filesystem::exists("resources/icons/ulwai.ico")) {
-        setWindowIcon(QIcon("resources/icons/ulwai.ico"));
-    } else if (std::filesystem::exists("resources/icons/ulwai-icon-128.png")) {
-        setWindowIcon(QIcon("resources/icons/ulwai-icon-128.png"));
+    setWindowTitle(QString::fromStdString(config_.app_name) + " v" + ver + " – Ultra-Lightweight AI Assistant");
+    if (auto iconPath = resolveResourcePath("resources/icons/ulwai.ico"); !iconPath.empty()) {
+        setWindowIcon(QIcon(QString::fromStdString(iconPath.string())));
+    } else if (auto pngPath = resolveResourcePath("resources/icons/ulwai-icon-128.png"); !pngPath.empty()) {
+        setWindowIcon(QIcon(QString::fromStdString(pngPath.string())));
     }
     resize(1000, 700);
+
+    zoomSaveTimer_ = new QTimer(this);
+    zoomSaveTimer_->setSingleShot(true);
+    connect(zoomSaveTimer_, &QTimer::timeout, this, [this]() {
+        (void)config_.save();
+    });
+
+    shellFlushTimer_ = new QTimer(this);
+    shellFlushTimer_->setInterval(60);
+    connect(shellFlushTimer_, &QTimer::timeout, this, &MainWindow::flushShellOutputLive);
 
     setupUi();
     chatView_->setSortLatestFirst(config_.chat_sort_latest_first);
@@ -155,9 +215,22 @@ MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidge
 }
 
 MainWindow::~MainWindow() {
-    if (currentWorker_ && currentWorker_->isRunning()) {
+    stopActiveShellProcess();
+    if (currentWorker_) {
+        disconnect(currentWorker_, nullptr, this, nullptr);
         currentWorker_->cancel();
-        currentWorker_->wait(1000);
+        if (currentWorker_->isRunning()) {
+            currentWorker_->wait(5000);
+        }
+        currentWorker_ = nullptr;
+    }
+    if (updateWorker_) {
+        disconnect(updateWorker_, nullptr, this, nullptr);
+        updateWorker_->cancel();
+        if (updateWorker_->isRunning()) {
+            updateWorker_->wait(5000);
+        }
+        updateWorker_ = nullptr;
     }
 }
 
@@ -185,9 +258,34 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     }
     config_.font_size = clamped;
 
-    if (refreshFullStyle) {
-        setStyleSheet(QString::fromStdString(getDarkAppStylesheet(clamped)));
+    // Always re-apply the unified stylesheet so header, search, buttons, combos,
+    // mode radios, status bar, sidebar, and chat all zoom in exact proportion.
+    setStyleSheet(QString::fromStdString(getDarkAppStylesheet(clamped)));
+
+    if (topBarLogo_ && !topBarLogoSource_.isNull()) {
+        topBarLogo_->setPixmap(topBarLogoSource_.scaledToHeight(scalePx(40, clamped), Qt::SmoothTransformation));
     }
+    if (topBarLayout_) {
+        const int mH = scalePx(12, clamped);
+        const int mV = scalePx(4, clamped);
+        topBarLayout_->setContentsMargins(mH, mV, mH, mV);
+    }
+    if (modelSelector_) {
+        modelSelector_->setMinimumWidth(scalePx(160, clamped));
+    }
+    if (searchInput_) {
+        searchInput_->setMinimumWidth(scalePx(140, clamped));
+        searchInput_->setMaximumWidth(scalePx(220, clamped));
+    }
+    const int iconBtnSz = scalePx(28, clamped);
+    if (searchBtn_) searchBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+    if (searchCaseBtn_) searchCaseBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+    if (searchWholeWordBtn_) searchWholeWordBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+    if (searchRegexBtn_) searchRegexBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+    if (removeAttachmentBtn_) removeAttachmentBtn_->setFixedWidth(scalePx(26, clamped));
+    const int actionBtnH = scalePx(36, clamped);
+    if (sendBtn_) sendBtn_->setFixedHeight(actionBtnH);
+    if (stopBtn_) stopBtn_->setFixedHeight(actionBtnH);
 
     if (sidebar_) {
         sidebar_->updateFontSize(clamped);
@@ -196,16 +294,18 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         chatView_->setFontSize(clamped);
     }
     if (promptInput_) {
+        promptInput_->setFixedHeight(scalePx(70, clamped));
         QFont inputFont = promptInput_->font();
-        inputFont.setPixelSize(clamped + 1);
+        inputFont.setPixelSize(scalePx(14, clamped));
         promptInput_->setFont(inputFont);
     }
 
-    statusBar()->showMessage(QString("Zoom: %1px (Ctrl+Scroll or Ctrl++/Ctrl- to adjust)").arg(clamped), 1500);
-
-#if defined(__linux__)
-    malloc_trim(0);
-#endif
+    if (zoomSaveTimer_) {
+        zoomSaveTimer_->start(500);
+    }
+    statusBar()->showMessage(QString("Zoom: %1px (%2%) — Ctrl+Scroll or Ctrl++/Ctrl- to adjust")
+                                 .arg(clamped)
+                                 .arg(std::lround(clamped * 100.0 / 13.0)), 1500);
 }
 
 void MainWindow::setupUi() {
@@ -217,38 +317,41 @@ void MainWindow::setupUi() {
 
     // Top Header Bar
     topBar_ = new QWidget(this);
-    topBar_->setStyleSheet("background-color: #171717; border-bottom: 1px solid #303030; padding: 4px 16px;");
+    topBar_->setObjectName("topBar");
     topBarLayout_ = new QHBoxLayout(topBar_);
     topBarLayout_->setContentsMargins(12, 4, 12, 4);
 
-    auto* logoLabel = new QLabel(topBar_);
-    logoLabel->setObjectName("topBarLogo");
+    topBarLogo_ = new QLabel(topBar_);
+    topBarLogo_->setObjectName("topBarLogo");
     bool logoLoaded = false;
-    if (std::filesystem::exists("resources/icons/ulwai-logo.svg")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.svg");
+    if (auto svgPath = resolveResourcePath("resources/icons/ulwai-logo.svg"); !svgPath.empty()) {
+        QPixmap logoPix(QString::fromStdString(svgPath.string()));
         if (!logoPix.isNull()) {
-            logoLabel->setPixmap(logoPix.scaledToHeight(44, Qt::SmoothTransformation));
-            logoLoaded = true;
-        }
-    }
-    if (!logoLoaded && std::filesystem::exists("resources/icons/ulwai-logo.png")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.png");
-        if (!logoPix.isNull()) {
-            logoLabel->setPixmap(logoPix.scaledToHeight(44, Qt::SmoothTransformation));
+            topBarLogoSource_ = logoPix;
+            topBarLogo_->setPixmap(topBarLogoSource_.scaledToHeight(scalePx(40, config_.font_size), Qt::SmoothTransformation));
             logoLoaded = true;
         }
     }
     if (!logoLoaded) {
-        logoLabel->setText("<b>ULWAI</b> <span style='color:#10a37f;'>AI AGENT</span>");
-        logoLabel->setStyleSheet("font-size: 18px; font-weight: bold;");
+        if (auto pngPath = resolveResourcePath("resources/icons/ulwai-logo.png"); !pngPath.empty()) {
+            QPixmap logoPix(QString::fromStdString(pngPath.string()));
+            if (!logoPix.isNull()) {
+                topBarLogoSource_ = logoPix;
+                topBarLogo_->setPixmap(topBarLogoSource_.scaledToHeight(scalePx(40, config_.font_size), Qt::SmoothTransformation));
+                logoLoaded = true;
+            }
+        }
     }
-    topBarLayout_->addWidget(logoLabel);
+    if (!logoLoaded) {
+        topBarLogo_->setText("<b>ULWAI</b> <span style='color:#10a37f;'>AI ASSISTANT</span>");
+    }
+    topBarLayout_->addWidget(topBarLogo_);
 
     topBarLayout_->addSpacing(20);
 
     topBarLayout_->addWidget(new QLabel("Engine:", topBar_));
     engineSelector_ = new QComboBox(topBar_);
-    engineSelector_->setFocusPolicy(Qt::NoFocus);
+    engineSelector_->setAccessibleName("AI Engine Selector");
     engineSelector_->addItem("Pollinations (Free AI)", "pollinations");
     engineSelector_->addItem("DuckDuckGo (Facts)", "duckduckgo");
     engineSelector_->addItem("Ollama (Local)", "ollama");
@@ -265,9 +368,16 @@ void MainWindow::setupUi() {
     topBarLayout_->addSpacing(10);
     topBarLayout_->addWidget(new QLabel("Model:", topBar_));
     modelSelector_ = new QComboBox(topBar_);
-    modelSelector_->setFocusPolicy(Qt::NoFocus);
+    modelSelector_->setAccessibleName("AI Model Selector");
     modelSelector_->setMinimumWidth(160);
     connect(modelSelector_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onModelChanged);
+    connect(modelSelector_, &QComboBox::editTextChanged, this, [this](const QString& text) {
+        if (!modelSelector_->isEditable() || text.trimmed().isEmpty()) return;
+        const std::string modelName = text.trimmed().toStdString();
+        if (config_.default_engine == "openai") config_.openai.model = modelName;
+        else if (config_.default_engine == "ollama") config_.ollama.model = modelName;
+        if (zoomSaveTimer_) zoomSaveTimer_->start(500);
+    });
     topBarLayout_->addWidget(modelSelector_);
 
     // Search Box & Filters (just after Model input on top right)
@@ -292,20 +402,14 @@ void MainWindow::setupUi() {
     searchBtn_->setObjectName("searchBtn");
     searchBtn_->setFixedSize(28, 28);
     searchBtn_->setToolTip("Search chat titles (Enter)");
-    searchBtn_->setFocusPolicy(Qt::NoFocus);
-    searchBtn_->setStyleSheet("QPushButton { background-color: #242427; color: #d4d4d8; border: 1px solid #3f3f46; border-radius: 6px; padding: 0px; font-size: 13px; } QPushButton:hover { background-color: #333338; border: 1px solid #10b981; }");
     connect(searchBtn_, &QPushButton::clicked, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchBtn_);
-
-    const QString filterBtnStyle = "QPushButton { background-color: #202023; color: #a1a1aa; border: 1px solid #38383e; border-radius: 6px; padding: 0px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: #2d2d33; color: #ffffff; border: 1px solid #52525b; } QPushButton:checked { background-color: #064e3b; color: #34d399; border: 1px solid #10b981; }";
 
     searchCaseBtn_ = new QPushButton("Aa", searchContainer);
     searchCaseBtn_->setObjectName("searchCaseBtn");
     searchCaseBtn_->setCheckable(true);
     searchCaseBtn_->setFixedSize(28, 28);
     searchCaseBtn_->setToolTip("Match Case (Case Sensitive)");
-    searchCaseBtn_->setFocusPolicy(Qt::NoFocus);
-    searchCaseBtn_->setStyleSheet(filterBtnStyle);
     connect(searchCaseBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchCaseBtn_);
 
@@ -314,8 +418,6 @@ void MainWindow::setupUi() {
     searchWholeWordBtn_->setCheckable(true);
     searchWholeWordBtn_->setFixedSize(28, 28);
     searchWholeWordBtn_->setToolTip("Match Whole Word");
-    searchWholeWordBtn_->setFocusPolicy(Qt::NoFocus);
-    searchWholeWordBtn_->setStyleSheet(filterBtnStyle);
     connect(searchWholeWordBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchWholeWordBtn_);
 
@@ -324,29 +426,28 @@ void MainWindow::setupUi() {
     searchRegexBtn_->setCheckable(true);
     searchRegexBtn_->setFixedSize(28, 28);
     searchRegexBtn_->setToolTip("Use Regular Expression");
-    searchRegexBtn_->setFocusPolicy(Qt::NoFocus);
-    searchRegexBtn_->setStyleSheet(filterBtnStyle);
     connect(searchRegexBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchRegexBtn_);
 
     topBarLayout_->addWidget(searchContainer);
 
-    // Initial populate of modelSelector_
+    // Initial populate of modelSelector_ without overwriting config.json on startup
+    engineSelector_->blockSignals(true);
     onEngineChanged(engineSelector_->currentIndex());
+    engineSelector_->blockSignals(false);
 
     topBarLayout_->addStretch();
 
     memoryLabel_ = new QLabel("RAM USED: -- MB", topBar_);
-    memoryLabel_->setStyleSheet("color: #10a37f; font-weight: bold; background: #222; border-radius: 4px; padding: 2px 8px; border: 1px solid #10a37f;");
+    memoryLabel_->setObjectName("memoryBadge");
+    memoryLabel_->setProperty("level", "ok");
     topBarLayout_->addWidget(memoryLabel_);
 
     topBarLayout_->addSpacing(8);
 
     aboutBtn_ = new QPushButton("About", topBar_);
     aboutBtn_->setObjectName("aboutTopBtn");
-    aboutBtn_->setToolTip("About ULWAI AI Agent & EG1");
-    aboutBtn_->setFocusPolicy(Qt::NoFocus);
-    aboutBtn_->setStyleSheet("QPushButton { background-color: #202024; color: #a1a1aa; border: 1px solid #383840; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 500; } QPushButton:hover { background-color: #2d2d34; color: #ffffff; border: 1px solid #10a37f; }");
+    aboutBtn_->setToolTip("About ULWAI AI Assistant & EG1");
     connect(aboutBtn_, &QPushButton::clicked, this, &MainWindow::onAboutRequested);
     topBarLayout_->addWidget(aboutBtn_);
 
@@ -369,6 +470,8 @@ void MainWindow::setupUi() {
 
     chatView_ = new ChatBubbleView(chatContainer);
     connect(chatView_, &ChatBubbleView::shellCommandConfirmed, this, &MainWindow::onShellCommandConfirmed);
+    connect(chatView_, &ChatBubbleView::shellOpenInTerminalRequested, this, &MainWindow::onShellOpenInTerminalRequested);
+    connect(chatView_, &ChatBubbleView::shellFixWithAiRequested, this, &MainWindow::onShellFixWithAiRequested);
     connect(chatView_, &ChatBubbleView::codeCopied, this, [this](const QString& snippet) {
         int lines = snippet.count('\n') + 1;
         statusBar()->showMessage(QString("✔ Copied %1 line%2 of code to clipboard!")
@@ -393,6 +496,34 @@ void MainWindow::setupUi() {
     connect(zoomResetAct, &QAction::triggered, this, [this]() { applyZoom(13, false); });
     addAction(zoomResetAct);
 
+    // Standard keyboard accessibility shortcuts
+    auto* newChatAct = new QAction(this);
+    newChatAct->setShortcut(QKeySequence::New);
+    connect(newChatAct, &QAction::triggered, this, &MainWindow::onNewChatRequested);
+    addAction(newChatAct);
+
+    auto* searchAct = new QAction(this);
+    searchAct->setShortcut(QKeySequence::Find);
+    connect(searchAct, &QAction::triggered, this, [this]() {
+        if (searchInput_) {
+            searchInput_->setFocus();
+            searchInput_->selectAll();
+        }
+    });
+    addAction(searchAct);
+
+    auto* settingsAct = new QAction(this);
+    settingsAct->setShortcut(QKeySequence::Preferences);
+    connect(settingsAct, &QAction::triggered, this, &MainWindow::onSettingsRequested);
+    addAction(settingsAct);
+
+    auto* stopAct = new QAction(this);
+    stopAct->setShortcut(QKeySequence(Qt::Key_Escape));
+    connect(stopAct, &QAction::triggered, this, [this]() {
+        if (isGenerating_ || activeShellProcess_) onStopClicked();
+    });
+    addAction(stopAct);
+
     // Bottom Input Box
     auto* inputContainer = new QWidget(chatContainer);
     inputContainer->setObjectName("inputContainer");
@@ -404,10 +535,7 @@ void MainWindow::setupUi() {
     auto* controlRow = new QHBoxLayout();
     modeChatRadio_ = new QRadioButton("Chat", inputContainer);
     modeCodeRadio_ = new QRadioButton("Code Mode (-c)", inputContainer);
-    modeShellRadio_ = new QRadioButton("Shell Agent (-s)", inputContainer);
-    modeChatRadio_->setFocusPolicy(Qt::NoFocus);
-    modeCodeRadio_->setFocusPolicy(Qt::NoFocus);
-    modeShellRadio_->setFocusPolicy(Qt::NoFocus);
+    modeShellRadio_ = new QRadioButton("Shell Mode (-s)", inputContainer);
     modeChatRadio_->setChecked(true);
 
     controlRow->addWidget(modeChatRadio_);
@@ -418,19 +546,17 @@ void MainWindow::setupUi() {
 
     auto* attachBtn = new QPushButton("📎 Attach File", inputContainer);
     attachBtn->setObjectName("iconBtn");
-    attachBtn->setFocusPolicy(Qt::NoFocus);
     connect(attachBtn, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
     controlRow->addWidget(attachBtn);
 
     attachmentLabel_ = new QLabel("", inputContainer);
-    attachmentLabel_->setStyleSheet("color: #38bdf8; font-weight: bold;");
+    attachmentLabel_->setObjectName("attachmentLabel");
     attachmentLabel_->setVisible(false);
     controlRow->addWidget(attachmentLabel_);
 
     removeAttachmentBtn_ = new QPushButton("✕", inputContainer);
     removeAttachmentBtn_->setObjectName("iconBtn");
     removeAttachmentBtn_->setFixedWidth(24);
-    removeAttachmentBtn_->setFocusPolicy(Qt::NoFocus);
     removeAttachmentBtn_->setVisible(false);
     connect(removeAttachmentBtn_, &QPushButton::clicked, this, &MainWindow::onRemoveAttachmentClicked);
     controlRow->addWidget(removeAttachmentBtn_);
@@ -450,14 +576,12 @@ void MainWindow::setupUi() {
     sendBtn_ = new QPushButton("Send", inputContainer);
     sendBtn_->setObjectName("sendBtn");
     sendBtn_->setFixedHeight(36);
-    sendBtn_->setFocusPolicy(Qt::NoFocus);
     connect(sendBtn_, &QPushButton::clicked, this, &MainWindow::onSendClicked);
     btnCol->addWidget(sendBtn_);
 
     stopBtn_ = new QPushButton("Stop", inputContainer);
     stopBtn_->setObjectName("stopBtn");
     stopBtn_->setFixedHeight(36);
-    stopBtn_->setFocusPolicy(Qt::NoFocus);
     stopBtn_->setVisible(false);
     connect(stopBtn_, &QPushButton::clicked, this, &MainWindow::onStopClicked);
     btnCol->addWidget(stopBtn_);
@@ -475,13 +599,13 @@ void MainWindow::setupUi() {
     splitter->setStretchFactor(1, 1);
     rootLayout->addWidget(splitter, 1);
 
-    statusBar()->showMessage(QString("ULWAI Agent v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. Max RAM budget: 100MB");
+    statusBar()->showMessage(QString("ULWAI Assistant v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. (~40–90 MB RAM typical)");
 }
 
-AgentMode MainWindow::getSelectedMode() const noexcept {
-    if (modeCodeRadio_->isChecked()) return AgentMode::Code;
-    if (modeShellRadio_->isChecked()) return AgentMode::Shell;
-    return AgentMode::Chat;
+AssistantMode MainWindow::getSelectedMode() const noexcept {
+    if (modeCodeRadio_->isChecked()) return AssistantMode::Code;
+    if (modeShellRadio_->isChecked()) return AssistantMode::Shell;
+    return AssistantMode::Chat;
 }
 
 void MainWindow::refreshActiveSessionView() {
@@ -502,11 +626,17 @@ void MainWindow::onSendClicked() {
         onRemoveAttachmentClicked();
     }
 
-    AgentMode mode = getSelectedMode();
-    bool isShell = (mode == AgentMode::Shell);
+    promptInput_->clear();
+    submitPromptInternal(QString::fromStdString(fullPrompt), getSelectedMode());
+}
+
+void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode mode) {
+    if (isGenerating_) return;
+
+    std::string fullPrompt = promptText.toStdString();
+    bool isShell = (mode == AssistantMode::Shell);
 
     conversation_.addMessage(Role::User, fullPrompt, isShell);
-    promptInput_->clear();
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->selectSession(conversation_.currentSession().id);
 
@@ -518,13 +648,19 @@ void MainWindow::onSendClicked() {
     }
 
     std::string sys = config_.system_prompt;
-    if (mode == AgentMode::Shell) {
-        sys = "You are a shell command expert. Respond with ONLY the single line raw shell command that fulfills the user request. No markdown fences, no explanations.";
-    } else if (mode == AgentMode::Code && sys.empty()) {
+    if (mode == AssistantMode::Shell) {
+        sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
+              ". Respond with ONLY the exact single-line raw shell command that works on this system. "
+              "Prefer non-interactive flags when appropriate (e.g. `top -b -n 1` instead of bare `top` for quick snapshots, "
+              "or avoid missing desktop-specific apps). No markdown fences, no explanations.";
+    } else if (mode == AssistantMode::Code && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code formatted inside a markdown code block with the appropriate language identifier (e.g. ```python\n...\n```). Do not include conversational explanations or introductory text.";
     }
 
     isGenerating_ = true;
+    activeRequestMode_ = mode;
+    activeRequestEngine_ = engine;
+    activeRequestModel_ = config_.resolveModel(engine);
     sendBtn_->setVisible(false);
     stopBtn_->setVisible(true);
     accumulatedStreamText_.clear();
@@ -532,7 +668,7 @@ void MainWindow::onSendClicked() {
     chatView_->startStreamingMessage();
 
     auto messages = conversation_.getContextMessages();
-    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, this);
+    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, config_.stream_output, this);
     connect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
     connect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
     connect(currentWorker_, &QThread::finished, currentWorker_, &QObject::deleteLater);
@@ -540,27 +676,41 @@ void MainWindow::onSendClicked() {
 }
 
 void MainWindow::onStopClicked() {
-    if (currentWorker_) {
-        currentWorker_->cancel();
+    if (activeShellProcess_) {
+        stopActiveShellProcess();
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
     }
+    if (currentWorker_) {
+        disconnect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
+        disconnect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
+        currentWorker_->cancel();
+        currentWorker_ = nullptr;
+    }
+    if (!isGenerating_) return;
     isGenerating_ = false;
     sendBtn_->setVisible(true);
     stopBtn_->setVisible(false);
 
     if (!accumulatedStreamText_.empty()) {
-        bool isShell = (getSelectedMode() == AgentMode::Shell);
-        bool isCode = (getSelectedMode() == AgentMode::Code);
-        conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode);
+        bool isShell = (activeRequestMode_ == AssistantMode::Shell);
+        bool isCode = (activeRequestMode_ == AssistantMode::Code);
+        conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode,
+                                 activeRequestEngine_, activeRequestModel_);
         chatView_->appendMessage(conversation_.currentSession().messages.back());
     }
 }
 
 void MainWindow::onTokenReceived(const QString& token) {
+    if (!sender() || sender() != currentWorker_) return;
     accumulatedStreamText_.append(token.toStdString());
     chatView_->appendStreamingToken(token);
 }
 
 void MainWindow::onWorkerFinished(const QString& fullText, const QString& error) {
+    if (!sender() || sender() != currentWorker_) return;
     currentWorker_ = nullptr;
     isGenerating_ = false;
     sendBtn_->setVisible(true);
@@ -574,9 +724,10 @@ void MainWindow::onWorkerFinished(const QString& fullText, const QString& error)
         response = accumulatedStreamText_;
     }
 
-    bool isShell = (getSelectedMode() == AgentMode::Shell);
-    bool isCode = (getSelectedMode() == AgentMode::Code);
-    conversation_.addMessage(Role::Assistant, response, isShell, "", isCode);
+    bool isShell = (activeRequestMode_ == AssistantMode::Shell);
+    bool isCode = (activeRequestMode_ == AssistantMode::Code);
+    conversation_.addMessage(Role::Assistant, response, isShell, "", isCode,
+                             activeRequestEngine_, activeRequestModel_);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->refreshSessions();
     sidebar_->selectSession(conversation_.currentSession().id);
@@ -611,6 +762,7 @@ void MainWindow::onEngineChanged(int /*index*/) {
     modelSelector_->clear();
 
     if (config_.default_engine == "pollinations") {
+        modelSelector_->setEditable(false);
         for (const auto& [id, label] : PollinationsClient::getAvailableModels()) {
             modelSelector_->addItem(QString::fromStdString(label), QString::fromStdString(id));
         }
@@ -618,26 +770,40 @@ void MainWindow::onEngineChanged(int /*index*/) {
         if (curIdx >= 0) modelSelector_->setCurrentIndex(curIdx);
         modelSelector_->setEnabled(true);
     } else if (config_.default_engine == "openai") {
+        modelSelector_->setEditable(true);
         modelSelector_->addItem(QString::fromStdString(config_.openai.model), QString::fromStdString(config_.openai.model));
         modelSelector_->setEnabled(true);
     } else if (config_.default_engine == "ollama") {
+        modelSelector_->setEditable(true);
         modelSelector_->addItem(QString::fromStdString(config_.ollama.model), QString::fromStdString(config_.ollama.model));
         modelSelector_->setEnabled(true);
     } else {
+        modelSelector_->setEditable(false);
         modelSelector_->addItem(QString::fromStdString(config_.resolveModel(config_.default_engine)), QString::fromStdString(config_.resolveModel(config_.default_engine)));
         modelSelector_->setEnabled(false);
     }
     modelSelector_->blockSignals(false);
 
-    (void)config_.save();
-    statusBar()->showMessage("Engine switched to " + QString::fromStdString(config_.default_engine), 3000);
+    if (sender() == engineSelector_) {
+        (void)config_.save();
+        statusBar()->showMessage("Engine switched to " + QString::fromStdString(config_.default_engine), 3000);
+    }
 }
 
 void MainWindow::onModelChanged(int /*index*/) {
-    if (config_.default_engine == "pollinations" && modelSelector_->currentIndex() >= 0) {
+    if (modelSelector_->currentIndex() < 0) return;
+    if (config_.default_engine == "pollinations") {
         config_.pollinations.model = modelSelector_->currentData().toString().toStdString();
         (void)config_.save();
         statusBar()->showMessage("Pollinations model set to: " + QString::fromStdString(config_.pollinations.model), 3000);
+    } else if (config_.default_engine == "openai") {
+        config_.openai.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("OpenAI model set to: " + QString::fromStdString(config_.openai.model), 3000);
+    } else if (config_.default_engine == "ollama") {
+        config_.ollama.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("Ollama model set to: " + QString::fromStdString(config_.ollama.model), 3000);
     }
 }
 
@@ -667,13 +833,13 @@ void MainWindow::onSearchTriggered() {
 }
 
 void MainWindow::onSessionSelected(const QString& sessionId) {
-    if (isGenerating_) onStopClicked();
+    if (isGenerating_ || activeShellProcess_) onStopClicked();
     (void)conversation_.loadSession(sessionId.toStdString());
     refreshActiveSessionView();
 }
 
 void MainWindow::onNewChatRequested() {
-    if (isGenerating_) onStopClicked();
+    if (isGenerating_ || activeShellProcess_) onStopClicked();
     conversation_.newSession();
     sidebar_->refreshSessions();
     refreshActiveSessionView();
@@ -693,79 +859,82 @@ void MainWindow::onSettingsRequested() {
 }
 
 void MainWindow::onAboutRequested() {
+    const int baseFont = config_.font_size;
+    auto sp = [baseFont](int px) noexcept { return scalePx(px, baseFont); };
+
     QDialog aboutDialog(this);
-    aboutDialog.setWindowTitle("About ULWAI AI Agent");
-    aboutDialog.setFixedSize(580, 585);
-    aboutDialog.setStyleSheet(
-        "QDialog { background-color: #141417; color: #f4f4f5; font-family: system-ui, -apple-system, sans-serif; }"
+    aboutDialog.setWindowTitle("About ULWAI AI Assistant");
+    int targetW = sp(580);
+    int targetH = sp(585);
+    if (QScreen* scr = screen()) {
+        QSize avail = scr->availableGeometry().size();
+        targetW = std::min(targetW, avail.width() - 40);
+        targetH = std::min(targetH, avail.height() - 40);
+    }
+    aboutDialog.setMinimumSize(std::min(sp(480), targetW), std::min(sp(480), targetH));
+    aboutDialog.resize(targetW, targetH);
+    aboutDialog.setStyleSheet(QString(
+        "QDialog { background-color: #141417; color: #f4f4f5; font-family: system-ui, -apple-system, sans-serif; font-size: %1px; }"
         "a { color: #00ffb2; text-decoration: none; font-weight: 600; }"
-        "a:hover { color: #38bdf8; text-decoration: underline; }"
-    );
+        "a:hover { color: #38bdf8; text-decoration: underline; }").arg(baseFont));
 
     auto* layout = new QVBoxLayout(&aboutDialog);
-    layout->setContentsMargins(32, 24, 32, 22);
-    layout->setSpacing(12);
+    layout->setContentsMargins(sp(32), sp(24), sp(32), sp(22));
+    layout->setSpacing(sp(12));
 
     // Top Brand Logo
     auto* logoLbl = new QLabel(&aboutDialog);
     logoLbl->setAlignment(Qt::AlignCenter);
     bool logoLoaded = false;
-    if (std::filesystem::exists("resources/icons/ulwai-logo.svg")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.svg");
-        if (!logoPix.isNull()) {
-            logoLbl->setPixmap(logoPix.scaledToHeight(52, Qt::SmoothTransformation));
-            logoLoaded = true;
-        }
-    }
-    if (!logoLoaded && std::filesystem::exists("resources/icons/ulwai-logo.png")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.png");
-        if (!logoPix.isNull()) {
-            logoLbl->setPixmap(logoPix.scaledToHeight(52, Qt::SmoothTransformation));
-            logoLoaded = true;
-        }
+    if (!topBarLogoSource_.isNull()) {
+        logoLbl->setPixmap(topBarLogoSource_.scaledToHeight(sp(52), Qt::SmoothTransformation));
+        logoLoaded = true;
     }
     if (logoLoaded) {
         layout->addWidget(logoLbl);
     } else {
-        auto* title = new QLabel("<b>ULWAI</b> <span style='color:#10a37f;'>AI AGENT</span>", &aboutDialog);
+        auto* title = new QLabel("<b>ULWAI</b> <span style='color:#10a37f;'>AI ASSISTANT</span>", &aboutDialog);
         title->setAlignment(Qt::AlignCenter);
-        title->setStyleSheet("font-size: 24px; font-weight: bold; color: #ffffff;");
+        title->setStyleSheet(QString("font-size: %1px; font-weight: bold; color: #ffffff;").arg(sp(24)));
         layout->addWidget(title);
     }
 
     QString ver = QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size()));
-    auto* verLabel = new QLabel("<span style='color:#00ffb2; font-weight: bold; background: #064e3b; padding: 4px 16px; border-radius: 12px; font-size: 13px; border: 1px solid #10b981;'>v" + ver + " &bull; Native C++20</span>", &aboutDialog);
+    auto* verLabel = new QLabel(
+        QString("<span style='color:#00ffb2; font-weight: bold; background: #064e3b; padding: %1px %2px; border-radius: %3px; font-size: %4px; border: 1px solid #10b981;'>v%5 &bull; Native C++20</span>")
+            .arg(sp(4)).arg(sp(16)).arg(sp(12)).arg(baseFont).arg(ver),
+        &aboutDialog);
     verLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(verLabel);
 
-    auto* desc = new QLabel("Ultra-Lightweight C++ AI Agent for Desktop & Terminal.<br>Engineered strictly for sub-100MB RAM with native C++20 performance.", &aboutDialog);
+    auto* desc = new QLabel("Ultra-Lightweight C++ AI Assistant for Desktop & Terminal.<br>Native C++20 performance with ~40–90 MB typical desktop RAM usage.", &aboutDialog);
     desc->setAlignment(Qt::AlignCenter);
     desc->setWordWrap(true);
-    desc->setStyleSheet("color: #a1a1aa; font-size: 14px; line-height: 1.5;");
+    desc->setStyleSheet(QString("color: #a1a1aa; font-size: %1px; line-height: 1.5;").arg(sp(14)));
     layout->addWidget(desc);
 
-    layout->addSpacing(4);
+    layout->addSpacing(sp(4));
 
-    // Details Grid Frame (Two-column aligned layout with 15px font)
+    // Details Grid Frame (Two-column aligned layout scaled proportionally)
     auto* infoFrame = new QFrame(&aboutDialog);
     infoFrame->setObjectName("aboutCard");
-    infoFrame->setStyleSheet(
-        "QFrame#aboutCard { background-color: #1a1a22; border: 1px solid #2f2f3d; border-radius: 10px; }"
-        "QFrame#aboutCard QLabel { border: none; background: transparent; padding: 0px; font-size: 15px; }"
-    );
+    infoFrame->setStyleSheet(QString(
+        "QFrame#aboutCard { background-color: #1a1a22; border: 1px solid #2f2f3d; border-radius: %1px; }"
+        "QFrame#aboutCard QLabel { border: none; background: transparent; padding: 0px; font-size: %2px; }")
+            .arg(sp(10)).arg(sp(15)));
     auto* gridLayout = new QGridLayout(infoFrame);
-    gridLayout->setContentsMargins(22, 18, 22, 18);
-    gridLayout->setHorizontalSpacing(16);
-    gridLayout->setVerticalSpacing(12);
+    gridLayout->setContentsMargins(sp(22), sp(18), sp(22), sp(18));
+    gridLayout->setHorizontalSpacing(sp(16));
+    gridLayout->setVerticalSpacing(sp(12));
 
     auto addRow = [&](int row, const QString& key, const QString& valHtml, bool isLink = false) {
         auto* keyLbl = new QLabel(key, infoFrame);
-        keyLbl->setStyleSheet("font-size: 15px; font-weight: bold; color: #cbd5e1;");
+        keyLbl->setStyleSheet(QString("font-size: %1px; font-weight: bold; color: #cbd5e1;").arg(sp(15)));
         keyLbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         gridLayout->addWidget(keyLbl, row, 0);
 
         auto* valLbl = new QLabel(valHtml, infoFrame);
-        valLbl->setStyleSheet("font-size: 15px; color: #f1f5f9;");
+        valLbl->setStyleSheet(QString("font-size: %1px; color: #f1f5f9;").arg(sp(15)));
         valLbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         if (isLink) {
             valLbl->setOpenExternalLinks(true);
@@ -788,36 +957,34 @@ void MainWindow::onAboutRequested() {
     // Update Checker Frame
     auto* updateFrame = new QFrame(&aboutDialog);
     updateFrame->setObjectName("updateCard");
-    updateFrame->setStyleSheet(
-        "QFrame#updateCard { background-color: #1a1a22; border: 1px solid #2f2f3d; border-radius: 10px; }"
-    );
+    updateFrame->setStyleSheet(QString(
+        "QFrame#updateCard { background-color: #1a1a22; border: 1px solid #2f2f3d; border-radius: %1px; }")
+            .arg(sp(10)));
     auto* updateLayout = new QHBoxLayout(updateFrame);
-    updateLayout->setContentsMargins(18, 12, 18, 12);
-    updateLayout->setSpacing(14);
+    updateLayout->setContentsMargins(sp(18), sp(12), sp(18), sp(12));
+    updateLayout->setSpacing(sp(14));
 
     auto* checkUpdatesBtn = new QPushButton("Check for Updates", updateFrame);
     checkUpdatesBtn->setObjectName("checkUpdatesBtn");
-    checkUpdatesBtn->setFocusPolicy(Qt::NoFocus);
     checkUpdatesBtn->setCursor(Qt::PointingHandCursor);
-    checkUpdatesBtn->setStyleSheet(
-        "QPushButton { background-color: #272730; color: #f4f4f5; border: 1px solid #3f3f46; border-radius: 6px; padding: 7px 16px; font-weight: 600; font-size: 13px; }"
+    checkUpdatesBtn->setStyleSheet(QString(
+        "QPushButton { background-color: #272730; color: #f4f4f5; border: 1px solid #3f3f46; border-radius: %1px; padding: %2px %3px; font-weight: 600; font-size: %4px; }"
         "QPushButton:hover { background-color: #32323e; border-color: #10b981; color: #ffffff; }"
-        "QPushButton:disabled { background-color: #1c1c22; color: #71717a; border-color: #2e2e38; }"
-    );
+        "QPushButton:disabled { background-color: #1c1c22; color: #71717a; border-color: #2e2e38; }")
+            .arg(sp(6)).arg(sp(7)).arg(sp(16)).arg(baseFont));
 
     auto* updateStatusLbl = new QLabel("Click to verify latest release version online", updateFrame);
-    updateStatusLbl->setStyleSheet("color: #a1a1aa; font-size: 13px; border: none; background: transparent;");
+    updateStatusLbl->setStyleSheet(QString("color: #a1a1aa; font-size: %1px; border: none; background: transparent;").arg(baseFont));
     updateStatusLbl->setWordWrap(true);
 
     auto* downloadUpdateBtn = new QPushButton("Download Update", updateFrame);
     downloadUpdateBtn->setObjectName("downloadUpdateBtn");
-    downloadUpdateBtn->setFocusPolicy(Qt::NoFocus);
     downloadUpdateBtn->setCursor(Qt::PointingHandCursor);
     downloadUpdateBtn->setVisible(false);
-    downloadUpdateBtn->setStyleSheet(
-        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981); color: #ffffff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: bold; font-size: 13px; }"
-        "QPushButton:hover { background: #10b981; }"
-    );
+    downloadUpdateBtn->setStyleSheet(QString(
+        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981); color: #ffffff; border: none; border-radius: %1px; padding: %2px %3px; font-weight: bold; font-size: %4px; }"
+        "QPushButton:hover { background: #10b981; }")
+            .arg(sp(6)).arg(sp(7)).arg(sp(16)).arg(baseFont));
 
     updateLayout->addWidget(checkUpdatesBtn);
     updateLayout->addWidget(updateStatusLbl, 1);
@@ -825,12 +992,15 @@ void MainWindow::onAboutRequested() {
 
     layout->addWidget(updateFrame);
 
-    QPointer<QDialog> dialogGuard(&aboutDialog);
     QPointer<QPushButton> checkBtnGuard(checkUpdatesBtn);
     QPointer<QLabel> statusLblGuard(updateStatusLbl);
     QPointer<QPushButton> downloadBtnGuard(downloadUpdateBtn);
+    QPointer<UpdateCheckWorker> dialogUpdateWorker;
 
-    connect(checkUpdatesBtn, &QPushButton::clicked, &aboutDialog, [dialogGuard, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
+    connect(checkUpdatesBtn, &QPushButton::clicked, &aboutDialog, [&aboutDialog, &dialogUpdateWorker, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
+        if (dialogUpdateWorker && dialogUpdateWorker->isRunning()) {
+            return;
+        }
         if (checkBtnGuard) {
             checkBtnGuard->setEnabled(false);
             checkBtnGuard->setText("Checking...");
@@ -842,44 +1012,44 @@ void MainWindow::onAboutRequested() {
             downloadBtnGuard->setVisible(false);
         }
 
-        std::thread([dialogGuard, checkBtnGuard, statusLblGuard, downloadBtnGuard]() {
-            auto res = ulwai::utils::checkForUpdatesOnline(5);
-            if (!dialogGuard) return;
+        auto* worker = new UpdateCheckWorker(5, &aboutDialog);
+        dialogUpdateWorker = worker;
+        connect(worker, &UpdateCheckWorker::checkFinished, &aboutDialog,
+                [checkBtnGuard, statusLblGuard, downloadBtnGuard](const ulwai::UpdateCheckResult& res) {
+            if (checkBtnGuard) {
+                checkBtnGuard->setEnabled(true);
+                checkBtnGuard->setText("Check Again");
+            }
+            if (!statusLblGuard) return;
 
-            QMetaObject::invokeMethod(dialogGuard.data(), [checkBtnGuard, statusLblGuard, downloadBtnGuard, res]() {
-                if (checkBtnGuard) {
-                    checkBtnGuard->setEnabled(true);
-                    checkBtnGuard->setText("Check Again");
+            if (res.success && res.update_available) {
+                statusLblGuard->setText("<span style='color:#00ffb2; font-weight:bold;'>New version v" +
+                    QString::fromStdString(res.latest_version) + " is available!</span>");
+                if (downloadBtnGuard) {
+                    downloadBtnGuard->setVisible(true);
+                    QObject::disconnect(downloadBtnGuard.data(), nullptr, nullptr, nullptr);
+                    QObject::connect(downloadBtnGuard.data(), &QPushButton::clicked, [url = res.release_url]() {
+                        QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
+                    });
                 }
-                if (!statusLblGuard) return;
-
-                if (res.success && res.update_available) {
-                    statusLblGuard->setText("<span style='color:#00ffb2; font-weight:bold;'>New version v" +
-                        QString::fromStdString(res.latest_version) + " is available!</span>");
-                    if (downloadBtnGuard) {
-                        downloadBtnGuard->setVisible(true);
-                        QObject::disconnect(downloadBtnGuard.data(), nullptr, nullptr, nullptr);
-                        QObject::connect(downloadBtnGuard.data(), &QPushButton::clicked, [url = res.release_url]() {
-                            QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
-                        });
-                    }
-                } else if (res.success && !res.update_available) {
-                    statusLblGuard->setText("<span style='color:#10b981; font-weight: 500;'>✓ You have the latest version (v" +
-                        QString::fromStdString(res.current_version) + ")</span>");
-                } else {
-                    statusLblGuard->setText("<span style='color:#f87171;'>Check failed: " +
-                        QString::fromStdString(res.error_message) + "</span>");
-                }
-            }, Qt::QueuedConnection);
-        }).detach();
+            } else if (res.success && !res.update_available) {
+                statusLblGuard->setText("<span style='color:#10b981; font-weight: 500;'>✓ You have the latest version (v" +
+                    QString::fromStdString(res.current_version) + ")</span>");
+            } else {
+                statusLblGuard->setText("<span style='color:#f87171;'>Check failed: " +
+                    QString::fromStdString(res.error_message) + "</span>");
+            }
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
     });
 
     layout->addStretch();
 
     auto* closeBtn = new QPushButton("Close", &aboutDialog);
-    closeBtn->setFocusPolicy(Qt::NoFocus);
     closeBtn->setCursor(Qt::PointingHandCursor);
-    closeBtn->setStyleSheet("QPushButton { background-color: #10a37f; color: #ffffff; border: none; border-radius: 6px; padding: 9px 40px; font-weight: bold; font-size: 14px; } QPushButton:hover { background-color: #0d8a6a; }");
+    closeBtn->setStyleSheet(QString("QPushButton { background-color: #10a37f; color: #ffffff; border: none; border-radius: %1px; padding: %2px %3px; font-weight: bold; font-size: %4px; } QPushButton:hover { background-color: #0d8a6a; }")
+                                .arg(sp(6)).arg(sp(9)).arg(sp(40)).arg(sp(14)));
     connect(closeBtn, &QPushButton::clicked, &aboutDialog, &QDialog::accept);
 
     auto* btnLayout = new QHBoxLayout();
@@ -889,21 +1059,31 @@ void MainWindow::onAboutRequested() {
     layout->addLayout(btnLayout);
 
     aboutDialog.exec();
+    if (dialogUpdateWorker) {
+        disconnect(dialogUpdateWorker, nullptr, &aboutDialog, nullptr);
+        dialogUpdateWorker->cancel();
+        if (dialogUpdateWorker->isRunning()) {
+            dialogUpdateWorker->wait(5000);
+        }
+    }
 }
 
 void MainWindow::checkUpdatesAsync(bool silentIfCurrent) {
-    std::thread([this, silentIfCurrent]() {
-        auto res = ulwai::utils::checkForUpdatesOnline(4);
+    if (updateWorker_ && updateWorker_->isRunning()) {
+        return;
+    }
+    updateWorker_ = new UpdateCheckWorker(4, this);
+    connect(updateWorker_, &UpdateCheckWorker::checkFinished, this,
+            [this, silentIfCurrent](const ulwai::UpdateCheckResult& res) {
+        updateWorker_ = nullptr;
         if (res.success && res.update_available) {
-            QMetaObject::invokeMethod(this, [this, latest = res.latest_version, url = res.release_url]() {
-                showUpdateNotification(latest, url);
-            }, Qt::QueuedConnection);
+            showUpdateNotification(res.latest_version, res.release_url);
         } else if (!silentIfCurrent && !res.success) {
-            QMetaObject::invokeMethod(this, [this, msg = res.error_message]() {
-                statusBar()->showMessage("Update check: " + QString::fromStdString(msg), 5000);
-            }, Qt::QueuedConnection);
+            statusBar()->showMessage("Update check: " + QString::fromStdString(res.error_message), 5000);
         }
-    }).detach();
+    });
+    connect(updateWorker_, &QThread::finished, updateWorker_, &QObject::deleteLater);
+    updateWorker_->start();
 }
 
 void MainWindow::showUpdateNotification(const std::string& latestVer, const std::string& releaseUrl) {
@@ -913,12 +1093,7 @@ void MainWindow::showUpdateNotification(const std::string& latestVer, const std:
         updateBannerBtn_->setCursor(Qt::PointingHandCursor);
         updateBannerBtn_->setFocusPolicy(Qt::NoFocus);
         updateBannerBtn_->setText("Update v" + QString::fromStdString(latestVer) + " Available");
-        updateBannerBtn_->setToolTip("A new version of ULWAI AI Agent is available! Click to download from GitHub.");
-        updateBannerBtn_->setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981); "
-            "color: #ffffff; font-weight: bold; font-size: 12px; border-radius: 6px; padding: 4px 12px; border: 1px solid #34d399; } "
-            "QPushButton:hover { background: #10b981; }"
-        );
+        updateBannerBtn_->setToolTip("A new version of ULWAI AI Assistant is available! Click to download from GitHub.");
 
         connect(updateBannerBtn_, &QPushButton::clicked, [releaseUrl]() {
             QDesktopServices::openUrl(QUrl(QString::fromStdString(releaseUrl)));
@@ -961,27 +1136,212 @@ void MainWindow::onExportRequested() {
     }
 }
 
-void MainWindow::onShellCommandConfirmed(const QString& command) {
-    auto reply = QMessageBox::question(
-        this,
-        "Confirm Shell Command Execution",
-        QString("Are you sure you want to execute this command on your machine?\n\n%1").arg(command),
-        QMessageBox::Yes | QMessageBox::No
-    );
+void MainWindow::flushShellOutputLive() {
+    if (!shellOutputDirty_) return;
+    shellOutputDirty_ = false;
+    chatView_->updateMessageShellOutputLive(activeShellMessageIndex_, activeShellOutput_);
+}
 
-    if (reply == QMessageBox::Yes) {
-        std::string output;
-        int status = platform::executeCommand(command.toStdString(), output);
-        QString resultText = QString("Executed with status %1:\n%2").arg(status).arg(QString::fromStdString(output));
-        conversation_.addMessage(Role::Assistant, command.toStdString(), true, output);
-        refreshActiveSessionView();
+void MainWindow::stopActiveShellProcess() {
+    if (!activeShellProcess_) return;
+    if (shellFlushTimer_) shellFlushTimer_->stop();
+
+    QProcess* proc = activeShellProcess_;
+    activeShellProcess_ = nullptr;
+    disconnect(proc, nullptr, this, nullptr);
+
+    if (proc->state() != QProcess::NotRunning) {
+        proc->terminate();
+        if (!proc->waitForFinished(1500)) {
+            proc->kill();
+            proc->waitForFinished(1000);
+        }
     }
+
+    QByteArray tail = proc->readAllStandardOutput();
+    if (!tail.isEmpty() && !activeShellTruncated_) {
+        constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+        const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+        const size_t toCopy = std::min(static_cast<size_t>(tail.size()), remaining);
+        activeShellOutput_.append(tail.constData(), toCopy);
+    }
+
+    if (!activeShellOutput_.empty() && activeShellOutput_.back() != '\n') {
+        activeShellOutput_.push_back('\n');
+    }
+    activeShellOutput_ += "[Cancelled by user]";
+    (void)conversation_.updateMessageShellOutput(activeShellMessageIndex_, activeShellOutput_);
+    chatView_->updateMessageShellOutputLive(activeShellMessageIndex_, activeShellOutput_);
+    statusBar()->showMessage("Shell command cancelled.", 3000);
+    proc->deleteLater();
+}
+
+void MainWindow::onShellOpenInTerminalRequested(size_t messageIndex, const QString& command) {
+    if (platform::openCommandInTerminal(command.toStdString())) {
+        const std::string msg = "[Opened in system terminal]";
+        (void)conversation_.updateMessageShellOutput(messageIndex, msg);
+        chatView_->updateMessageShellOutputLive(messageIndex, msg);
+        statusBar()->showMessage("Opened command in system terminal.", 3000);
+    } else {
+        const std::string err = "Could not locate a system terminal emulator. Use [Copy Command] and run it manually.";
+        (void)conversation_.updateMessageShellOutput(messageIndex, err);
+        chatView_->updateMessageShellOutputLive(messageIndex, err);
+        statusBar()->showMessage("No terminal emulator found.", 4000);
+    }
+}
+
+void MainWindow::onShellFixWithAiRequested(size_t /*messageIndex*/, const QString& command, const QString& output) {
+    if (isGenerating_) return;
+    QString errSnippet = output.trimmed();
+    if (errSnippet.size() > 1500) {
+        errSnippet = errSnippet.left(1500) + "...";
+    }
+    QString fixPrompt = QString("The command `%1` failed on my system (%2) with output:\n%3\nSuggest a working single-line command for my system.")
+                            .arg(command)
+                            .arg(QString::fromStdString(platform::getSystemEnvironmentSummary()))
+                            .arg(errSnippet);
+    if (modeShellRadio_) {
+        modeShellRadio_->setChecked(true);
+    }
+    submitPromptInternal(fixPrompt, AssistantMode::Shell);
+}
+
+void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& command) {
+    if (activeShellProcess_) {
+        QMessageBox::information(this, "Command Running", "A shell command is already running. Click Stop (or press Esc) to cancel it first.");
+        return;
+    }
+
+    // Only prompt when the command appears interactive/TUI or uses sudo (avoid double confirmation on normal commands)
+    if (utils::isInteractiveShellCommand(command.toStdString())) {
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("Interactive / Sudo Command Detected");
+        msgBox.setIcon(QMessageBox::Information);
+        msgBox.setText(QString("This command appears to need an interactive terminal or password:\n\n%1").arg(command));
+        msgBox.setInformativeText("Full-screen tools (top, htop, vim, nano, ssh) and sudo prompts cannot run interactively inside the chat pipe.");
+        QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::AcceptRole);
+        QPushButton* runHereBtn = msgBox.addButton("Run Here Anyway", QMessageBox::ActionRole);
+        msgBox.addButton("Cancel", QMessageBox::RejectRole);
+        msgBox.setDefaultButton(termBtn);
+        msgBox.exec();
+
+        if (msgBox.clickedButton() == termBtn) {
+            onShellOpenInTerminalRequested(messageIndex, command);
+            return;
+        }
+        if (msgBox.clickedButton() != runHereBtn) {
+            return;
+        }
+    }
+
+    activeShellMessageIndex_ = messageIndex;
+    activeShellOutput_.clear();
+    activeShellTruncated_ = false;
+    shellOutputDirty_ = false;
+
+    chatView_->updateMessageShellOutputLive(messageIndex, "[Running command...]\n");
+    statusBar()->showMessage("Running shell command (press Stop / Esc to cancel)...");
+
+    auto* proc = new QProcess(this);
+    activeShellProcess_ = proc;
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("TERM", "dumb");
+    proc->setProcessEnvironment(env);
+
+    sendBtn_->setVisible(false);
+    stopBtn_->setVisible(true);
+
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
+        if (proc != activeShellProcess_) return;
+        QByteArray chunk = proc->readAllStandardOutput();
+        if (chunk.isEmpty() || activeShellTruncated_) return;
+
+        constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+        if (activeShellOutput_.size() + static_cast<size_t>(chunk.size()) > kMaxShellOutputBytes) {
+            const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+            activeShellOutput_.append(chunk.constData(), remaining);
+            activeShellOutput_ += "\n... [Output truncated at 256 KB to stay within memory budget]";
+            activeShellTruncated_ = true;
+        } else {
+            activeShellOutput_.append(chunk.constData(), static_cast<size_t>(chunk.size()));
+        }
+        shellOutputDirty_ = true;
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (proc != activeShellProcess_) return;
+        if (shellFlushTimer_) shellFlushTimer_->stop();
+
+        QByteArray tail = proc->readAllStandardOutput();
+        if (!tail.isEmpty() && !activeShellTruncated_) {
+            constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+            const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+            const size_t toCopy = std::min(static_cast<size_t>(tail.size()), remaining);
+            activeShellOutput_.append(tail.constData(), toCopy);
+        }
+
+        if (activeShellOutput_.empty()) {
+            activeShellOutput_ = (exitCode == 0) ? "[Command completed with no output]" : "";
+        }
+        if (exitStatus == QProcess::CrashExit) {
+            activeShellOutput_ += "\n[Process crashed]";
+        } else if (exitCode != 0) {
+            if (!activeShellOutput_.empty() && activeShellOutput_.back() != '\n') {
+                activeShellOutput_.push_back('\n');
+            }
+            activeShellOutput_ += "[Exit code: " + std::to_string(exitCode) + "]";
+            if (activeShellOutput_.find("a password is required") != std::string::npos ||
+                activeShellOutput_.find("no tty present") != std::string::npos ||
+                activeShellOutput_.find("failed tty get") != std::string::npos ||
+                activeShellOutput_.find("TERM environment variable") != std::string::npos) {
+                activeShellOutput_ += "\n[Tip: Click Open in Terminal to run this interactive command directly.]";
+            }
+        }
+
+        const size_t msgIdx = activeShellMessageIndex_;
+        activeShellProcess_ = nullptr;
+        shellOutputDirty_ = false;
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
+
+        (void)conversation_.updateMessageShellOutput(msgIdx, activeShellOutput_);
+        chatView_->updateMessageShellOutputLive(msgIdx, activeShellOutput_);
+        statusBar()->showMessage(QString("Command finished (exit code %1)").arg(exitCode), 4000);
+        proc->deleteLater();
+    });
+
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (proc != activeShellProcess_ || error != QProcess::FailedToStart) return;
+        if (shellFlushTimer_) shellFlushTimer_->stop();
+        const size_t msgIdx = activeShellMessageIndex_;
+        activeShellProcess_ = nullptr;
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
+        std::string errMsg = "Failed to start shell process: " + proc->errorString().toStdString();
+        (void)conversation_.updateMessageShellOutput(msgIdx, errMsg);
+        chatView_->updateMessageShellOutputLive(msgIdx, errMsg);
+        statusBar()->showMessage("Failed to start shell command.", 4000);
+        proc->deleteLater();
+    });
+
+    if (shellFlushTimer_) shellFlushTimer_->start();
+
+#if defined(_WIN32)
+    proc->start("cmd.exe", QStringList() << "/c" << command);
+#else
+    proc->start("/bin/sh", QStringList() << "-c" << command);
+#endif
 }
 
 void MainWindow::updateMemoryUsageLabel() {
     long memMb = 0;
 #if defined(__linux__)
-    malloc_trim(0);
     std::ifstream statm("/proc/self/statm");
     long size, resident, share, text, lib, data, dt;
     if (statm >> size >> resident >> share >> text >> lib >> data >> dt) {
@@ -1003,12 +1363,11 @@ void MainWindow::updateMemoryUsageLabel() {
 
     if (memMb > 0) {
         memoryLabel_->setText(QString("RAM USED: %1 MB").arg(memMb));
-        if (memMb >= 100) {
-            memoryLabel_->setStyleSheet("color: #ef4444; font-weight: bold; background: #222; border-radius: 4px; padding: 2px 8px; border: 1px solid #ef4444;");
-        } else if (memMb >= 80) {
-            memoryLabel_->setStyleSheet("color: #f59e0b; font-weight: bold; background: #222; border-radius: 4px; padding: 2px 8px; border: 1px solid #f59e0b;");
-        } else {
-            memoryLabel_->setStyleSheet("color: #10a37f; font-weight: bold; background: #222; border-radius: 4px; padding: 2px 8px; border: 1px solid #10a37f;");
+        const char* newLevel = (memMb >= 100) ? "crit" : ((memMb >= 80) ? "warn" : "ok");
+        if (memoryLabel_->property("level").toString() != QLatin1String(newLevel)) {
+            memoryLabel_->setProperty("level", newLevel);
+            memoryLabel_->style()->unpolish(memoryLabel_);
+            memoryLabel_->style()->polish(memoryLabel_);
         }
     }
 }
