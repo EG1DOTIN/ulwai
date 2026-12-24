@@ -76,6 +76,9 @@ std::filesystem::path getHomeDirectory() {
 }
 
 std::filesystem::path getConfigDirectory() {
+    if (const char* overrideDir = std::getenv("ULWAI_CONFIG_DIR"); overrideDir && *overrideDir != '\0') {
+        return std::filesystem::path(overrideDir);
+    }
 #if defined(_WIN32)
     const char* appData = std::getenv("APPDATA");
     if (appData && *appData != '\0') {

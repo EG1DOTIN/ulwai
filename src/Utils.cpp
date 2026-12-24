@@ -227,6 +227,29 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
     std::string_view trimmed = text.substr(start);
 
     // Reject markdown quotes and prose structures (lists, bold markers, section headings)
+    auto hasMarkdownBold = [](std::string_view sv) noexcept {
+        size_t pos = 0;
+        while ((pos = sv.find("**", pos)) != std::string_view::npos) {
+            if (pos + 2 < sv.size() && !std::isspace(static_cast<unsigned char>(sv[pos + 2])) && sv[pos + 2] != '*') {
+                // Ensure it is not a C/C++ double-pointer token (e.g., `char **argv`)
+                bool looksLikePtr = (pos > 0 && std::isspace(static_cast<unsigned char>(sv[pos - 1])));
+                size_t close = sv.find("**", pos + 2);
+                if (close != std::string_view::npos && close > pos + 2 &&
+                    !std::isspace(static_cast<unsigned char>(sv[close - 1]))) {
+                    std::string_view inner = sv.substr(pos + 2, close - (pos + 2));
+                    if (inner.find('\n') == std::string_view::npos && !(looksLikePtr && inner.find(' ') == std::string_view::npos && inner.find('=') != std::string_view::npos)) {
+                        // Reject when surrounded by prose-like text (not arithmetic `x ** 3 ... y ** k`)
+                        if (!looksLikePtr) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            pos += 2;
+        }
+        return false;
+    };
+
     if (trimmed.starts_with("> ") ||
         text.find("\n### ") != std::string_view::npos ||
         text.find("\n## ") != std::string_view::npos ||
@@ -234,7 +257,7 @@ bool isLikelyPureCode(std::string_view text, std::string& detectedLang) {
         text.find("\n2. ") != std::string_view::npos ||
         text.find("\n- ") != std::string_view::npos ||
         text.find("\n* ") != std::string_view::npos ||
-        text.find("**") != std::string_view::npos) {
+        hasMarkdownBold(text)) {
         return false;
     }
 

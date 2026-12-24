@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,6 +35,12 @@ jobs:
         run: |
           chmod +x packaging/linux/build_appimage.sh
           ./packaging/linux/build_appimage.sh
+
+      - name: Run Unit Tests (Linux)
+        run: |
+          cmake -B build-tests -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=OFF -DBUILD_TESTS=ON
+          cmake --build build-tests -j"$(nproc)"
+          ctest --test-dir build-tests --output-on-failure
 
       - name: Upload Linux Portable Artifacts
         uses: actions/upload-artifact@v4
@@ -72,12 +78,17 @@ jobs:
           cmake -B build-mingw -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_GUI=ON \
-            -DBUILD_TESTS=OFF
+            -DBUILD_TESTS=ON
 
       - name: Compile Windows Executables
         shell: msys2 {0}
         run: |
           cmake --build build-mingw --config Release --parallel
+
+      - name: Run Unit Tests (Windows)
+        shell: msys2 {0}
+        run: |
+          ctest --test-dir build-mingw --output-on-failure
 
       - name: Package Portable Windows Distribution
         shell: msys2 {0}
@@ -147,6 +158,12 @@ jobs:
         run: |
           chmod +x packaging/macos/build_macos.sh
           ./packaging/macos/build_macos.sh
+
+      - name: Run Unit Tests (macOS)
+        run: |
+          cmake -B build-macos-tests -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=OFF -DBUILD_TESTS=ON
+          cmake --build build-macos-tests -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-macos-tests --output-on-failure
 
       - name: Upload macOS Portable Artifacts
         uses: actions/upload-artifact@v4

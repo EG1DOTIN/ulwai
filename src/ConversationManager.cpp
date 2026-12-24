@@ -276,18 +276,29 @@ bool ConversationManager::loadSession(const std::string& sessionId) {
 
 bool ConversationManager::deleteSession(const std::string& sessionId) {
     invalidateCache();
+    if (sessionId.empty()) return false;
     std::filesystem::path filePath = history_dir_ / (sessionId + ".json");
     std::error_code ec;
+    const bool exists = std::filesystem::exists(filePath, ec) && !ec;
+    bool removed = false;
+
     // Safe deletion: move session file to trash archive directory instead of unrecoverable deletion
-    if (std::filesystem::exists(filePath)) {
+    if (exists) {
         std::filesystem::path trashDir = platform::getConfigDirectory() / "trash";
         std::filesystem::create_directories(trashDir, ec);
+        ec.clear();
         std::filesystem::rename(filePath, trashDir / (sessionId + ".json"), ec);
+        if (ec) {
+            return false;
+        }
+        removed = true;
     }
+
     if (session_.id == sessionId) {
         newSession();
+        return true;
     }
-    return true;
+    return removed;
 }
 
 std::vector<SessionMetadata> ConversationManager::listSessions() const {
@@ -296,13 +307,16 @@ std::vector<SessionMetadata> ConversationManager::listSessions() const {
     }
 
     cachedMetadata_.clear();
-    if (!std::filesystem::exists(history_dir_)) {
+    std::error_code ec;
+    if (!std::filesystem::exists(history_dir_, ec) || ec) {
         metadataCacheValid_ = true;
         return cachedMetadata_;
     }
 
-    for (const auto& entry : std::filesystem::directory_iterator(history_dir_)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".json") {
+    for (const auto& entry : std::filesystem::directory_iterator(history_dir_, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if (ec) break;
+        std::error_code fileEc;
+        if (entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json") {
             std::ifstream in(entry.path());
             if (in.is_open()) {
                 try {
@@ -721,10 +735,15 @@ size_t ConversationManager::deleteAllSessions() {
     std::error_code ec;
     std::filesystem::create_directories(trashDir, ec);
 
-    for (const auto& entry : std::filesystem::directory_iterator(history_dir_)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".json") {
-            std::filesystem::rename(entry.path(), trashDir / entry.path().filename(), ec);
-            count++;
+    for (const auto& entry : std::filesystem::directory_iterator(history_dir_, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if (ec) break;
+        std::error_code fileEc;
+        if (entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json") {
+            std::error_code renameEc;
+            std::filesystem::rename(entry.path(), trashDir / entry.path().filename(), renameEc);
+            if (!renameEc) {
+                count++;
+            }
         }
     }
 
