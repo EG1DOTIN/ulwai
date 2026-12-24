@@ -540,11 +540,14 @@ void testConversationManagerEdgeCases() {
     mgr.addMessage(ulwai::Role::User, "Calculate the fibonacci series in C++\nand show benchmarks");
     CHECK(mgr.currentSession().title.find("Calculate the fibonacci") != std::string::npos);
 
-    // 3. Shell message tracking & Code message tracking
-    mgr.addMessage(ulwai::Role::Assistant, "```sh\nls -la\n```", true, "total 42\ndrwxr-xr-x 2 user");
+    // 3. Shell message tracking & Code message tracking (plus in-place output update)
+    mgr.addMessage(ulwai::Role::Assistant, "```sh\nls -la\n```", true, "");
     CHECK(mgr.currentSession().messages.size() == 2);
     CHECK(mgr.currentSession().messages[1].is_shell_command == true);
+    CHECK(mgr.updateMessageShellOutput(1, "total 42\ndrwxr-xr-x 2 user"));
+    CHECK(mgr.currentSession().messages.size() == 2); // Must update in place, never duplicate
     CHECK(mgr.currentSession().messages[1].shell_command_output == "total 42\ndrwxr-xr-x 2 user");
+    CHECK(!mgr.updateMessageShellOutput(999, "out of bounds"));
     CHECK(!mgr.currentSession().messages[1].code_blocks.empty());
 
     mgr.addMessage(ulwai::Role::Assistant, "print('code mode')", false, "", true);

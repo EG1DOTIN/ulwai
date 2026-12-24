@@ -265,6 +265,17 @@ void ConversationManager::addMessage(Role role, std::string content, bool isShel
     (void)saveCurrentSession();
 }
 
+bool ConversationManager::updateMessageShellOutput(size_t messageIndex, std::string output) {
+    if (messageIndex >= session_.messages.size()) {
+        return false;
+    }
+    auto& msg = session_.messages[messageIndex];
+    msg.is_shell_command = true;
+    msg.shell_command_output = std::move(output);
+    session_.updated_at = utils::getCurrentTimeReadable();
+    return saveCurrentSession();
+}
+
 void ConversationManager::clearCurrentMessages() {
     session_.messages.clear();
     session_.updated_at = utils::getCurrentTimeReadable();

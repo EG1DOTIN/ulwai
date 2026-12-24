@@ -14,6 +14,7 @@
 #include <QRadioButton>
 #include <QHBoxLayout>
 #include <QThread>
+#include <QProcess>
 #include <atomic>
 #include "ulwai/Config.hpp"
 #include "ulwai/ConversationManager.hpp"
@@ -99,7 +100,7 @@ private slots:
     void onSettingsRequested();
     void onAboutRequested();
     void onExportRequested();
-    void onShellCommandConfirmed(const QString& command);
+    void onShellCommandConfirmed(size_t messageIndex, const QString& command);
 
     void onTokenReceived(const QString& token);
     void onWorkerFinished(const QString& fullText, const QString& error);
@@ -149,6 +150,15 @@ private:
     int zoomDeltaAccumulator_{0};
     UpdateCheckWorker* updateWorker_{nullptr};
     QTimer* zoomSaveTimer_{nullptr};
+    QProcess* activeShellProcess_{nullptr};
+    size_t activeShellMessageIndex_{0};
+    std::string activeShellOutput_;
+    bool activeShellTruncated_{false};
+    QTimer* shellFlushTimer_{nullptr};
+    bool shellOutputDirty_{false};
+
+    void stopActiveShellProcess();
+    void flushShellOutputLive();
 
     void setupUi();
     void refreshActiveSessionView();

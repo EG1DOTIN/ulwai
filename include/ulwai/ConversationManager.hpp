@@ -42,6 +42,7 @@ public:
     [[nodiscard]] std::vector<SessionMetadata> listSessions() const;
 
     void addMessage(Role role, std::string content, bool isShell = false, std::string shellOutput = "", bool isCode = false);
+    [[nodiscard]] bool updateMessageShellOutput(size_t messageIndex, std::string output);
     void clearCurrentMessages();
 
     [[nodiscard]] const ChatSession& currentSession() const noexcept {

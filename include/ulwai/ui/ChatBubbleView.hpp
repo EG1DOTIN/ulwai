@@ -33,6 +33,7 @@ public:
     void startStreamingMessage();
     void appendStreamingToken(const QString& token);
     void finishStreaming(const std::string& fullContent);
+    void updateMessageShellOutputLive(size_t messageIndex, const std::string& output);
 
     void setFontSize(int size);
     [[nodiscard]] int getFontSize() const noexcept { return fontSize_; }
@@ -46,7 +47,7 @@ public slots:
     void resetZoom();
 
 signals:
-    void shellCommandConfirmed(const QString& command);
+    void shellCommandConfirmed(size_t messageIndex, const QString& command);
     void fontSizeChanged(int newSize);
     void codeCopied(const QString& snippet);
 
@@ -57,10 +58,15 @@ private slots:
     void onAnchorClicked(const QUrl& link);
 
 private:
+    struct ShellCommandRef {
+        size_t messageIndex{0};
+        std::string command;
+    };
+
     int fontSize_{13};
     bool sortLatestFirst_{false}; // Default: Chronological (User prompt first, then AI response, like ChatGPT/Gemini)
     std::vector<CodeBlock> currentCodeBlocks_;
-    std::vector<std::string> currentShellCommands_;
+    std::vector<ShellCommandRef> currentShellCommands_;
     bool isStreaming_{false};
     QString streamingBuffer_;
     std::string activeSessionId_;
@@ -68,7 +74,7 @@ private:
     QTextCursor streamCursor_;
 
     void renderFromCache();
-    QString formatMessageHtml(const ChatMessage& msg);
+    QString formatMessageHtml(const ChatMessage& msg, size_t messageIndex);
     void appendHtmlSafe(const QString& html);
 };
 

@@ -97,7 +97,7 @@ void ChatBubbleView::renderSession(const ChatSession& session) {
     renderFromCache();
 }
 
-QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
+QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg, size_t messageIndex) {
     QString html;
     size_t codeOffset = currentCodeBlocks_.size();
     if (msg.role == Role::User) {
@@ -115,14 +115,15 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg) {
         if (msg.is_shell_command) {
             std::string cmd = utils::stripShellMarkdown(msg.content);
             size_t cmdIdx = currentShellCommands_.size();
-            currentShellCommands_.push_back(cmd);
+            currentShellCommands_.push_back({messageIndex, cmd});
             html.append("<table class='shell-box' width='100%' cellpadding='0' cellspacing='0'>");
             html.append("<tr><td class='shell-cell'>");
             html.append("<div class='shell-title'>⚡ Generated Shell Command</div>");
             html.append("<div class='shell-cmd'>" + QString::fromStdString(utils::escapeHtml(cmd)) + "</div>");
             html.append("<div style='margin-top: 8px;'>");
             html.append("<a href='shell-exec://" + QString::number(cmdIdx) +
-                        "' class='copy-btn-link' style='color: #10a37f; margin-right: 12px;'>[▶ Execute]</a>");
+                        "' class='copy-btn-link' style='color: #10a37f;'>[▶ Execute]</a>");
+            html.append("&nbsp;&nbsp;&nbsp;");
             html.append("<a href='shell-copy://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #38bdf8;'>[📋 Copy Command]</a>");
             html.append("</div>");
@@ -161,8 +162,8 @@ void ChatBubbleView::renderFromCache() {
     }
 
     if (sortLatestFirst_) {
-        for (auto it = cachedMessages_.rbegin(); it != cachedMessages_.rend(); ++it) {
-            html.append(formatMessageHtml(*it));
+        for (size_t i = cachedMessages_.size(); i > 0; --i) {
+            html.append(formatMessageHtml(cachedMessages_[i - 1], i - 1));
         }
     } else {
         // Chronological order (oldest at top, latest at bottom, like ChatGPT)
@@ -170,7 +171,7 @@ void ChatBubbleView::renderFromCache() {
             if (i + 1 == cachedMessages_.size()) {
                 html.append("<a name='latest_msg'></a>");
             }
-            html.append(formatMessageHtml(cachedMessages_[i]));
+            html.append(formatMessageHtml(cachedMessages_[i], i));
         }
     }
 
@@ -189,6 +190,26 @@ void ChatBubbleView::renderFromCache() {
     }
 }
 
+void ChatBubbleView::updateMessageShellOutputLive(size_t messageIndex, const std::string& output) {
+    if (messageIndex >= cachedMessages_.size()) return;
+    cachedMessages_[messageIndex].is_shell_command = true;
+    cachedMessages_[messageIndex].shell_command_output = output;
+
+    auto* sb = verticalScrollBar();
+    const bool followScroll = sortLatestFirst_
+        ? (sb->value() <= 40)
+        : ((sb->maximum() - sb->value()) <= 40);
+    const int savedScroll = sb->value();
+
+    renderFromCache();
+
+    if (followScroll) {
+        sb->setValue(sortLatestFirst_ ? 0 : sb->maximum());
+    } else {
+        sb->setValue(std::min(savedScroll, sb->maximum()));
+    }
+}
+
 void ChatBubbleView::appendMessage(const ChatMessage& msg) {
     if (cachedMessages_.empty() || isStreaming_) {
         cachedMessages_.push_back(msg);
@@ -197,8 +218,9 @@ void ChatBubbleView::appendMessage(const ChatMessage& msg) {
         return;
     }
 
+    size_t msgIndex = cachedMessages_.size();
     cachedMessages_.push_back(msg);
-    QString msgHtml = formatMessageHtml(msg);
+    QString msgHtml = formatMessageHtml(msg, msgIndex);
 
     QTextCursor cursor = textCursor();
     if (sortLatestFirst_) {
@@ -283,13 +305,14 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
         bool ok = false;
         size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
         if (ok && idx < currentShellCommands_.size()) {
-            emit shellCommandConfirmed(QString::fromStdString(currentShellCommands_[idx]));
+            const auto& ref = currentShellCommands_[idx];
+            emit shellCommandConfirmed(ref.messageIndex, QString::fromStdString(ref.command));
         }
     } else if (scheme == "shell-copy") {
         bool ok = false;
         size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
         if (ok && idx < currentShellCommands_.size()) {
-            QString cmd = QString::fromStdString(currentShellCommands_[idx]);
+            QString cmd = QString::fromStdString(currentShellCommands_[idx].command);
             auto* cb = QApplication::clipboard();
             if (cb) {
                 cb->setText(cmd, QClipboard::Clipboard);

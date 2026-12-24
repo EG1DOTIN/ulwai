@@ -48,6 +48,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPointer>
+#include <QRegularExpression>
 #include <fstream>
 #include <filesystem>
 
@@ -189,6 +190,10 @@ MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidge
         (void)config_.save();
     });
 
+    shellFlushTimer_ = new QTimer(this);
+    shellFlushTimer_->setInterval(60);
+    connect(shellFlushTimer_, &QTimer::timeout, this, &MainWindow::flushShellOutputLive);
+
     setupUi();
     chatView_->setSortLatestFirst(config_.chat_sort_latest_first);
     applyZoom(config_.font_size, true);
@@ -209,6 +214,7 @@ MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidge
 }
 
 MainWindow::~MainWindow() {
+    stopActiveShellProcess();
     if (currentWorker_) {
         disconnect(currentWorker_, nullptr, this, nullptr);
         currentWorker_->cancel();
@@ -488,7 +494,7 @@ void MainWindow::setupUi() {
     auto* stopAct = new QAction(this);
     stopAct->setShortcut(QKeySequence(Qt::Key_Escape));
     connect(stopAct, &QAction::triggered, this, [this]() {
-        if (isGenerating_) onStopClicked();
+        if (isGenerating_ || activeShellProcess_) onStopClicked();
     });
     addAction(stopAct);
 
@@ -633,6 +639,13 @@ void MainWindow::onSendClicked() {
 }
 
 void MainWindow::onStopClicked() {
+    if (activeShellProcess_) {
+        stopActiveShellProcess();
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
+    }
     if (currentWorker_) {
         disconnect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
         disconnect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
@@ -781,13 +794,13 @@ void MainWindow::onSearchTriggered() {
 }
 
 void MainWindow::onSessionSelected(const QString& sessionId) {
-    if (isGenerating_) onStopClicked();
+    if (isGenerating_ || activeShellProcess_) onStopClicked();
     (void)conversation_.loadSession(sessionId.toStdString());
     refreshActiveSessionView();
 }
 
 void MainWindow::onNewChatRequested() {
-    if (isGenerating_) onStopClicked();
+    if (isGenerating_ || activeShellProcess_) onStopClicked();
     conversation_.newSession();
     sidebar_->refreshSessions();
     refreshActiveSessionView();
@@ -1091,21 +1104,163 @@ void MainWindow::onExportRequested() {
     }
 }
 
-void MainWindow::onShellCommandConfirmed(const QString& command) {
+void MainWindow::flushShellOutputLive() {
+    if (!shellOutputDirty_) return;
+    shellOutputDirty_ = false;
+    chatView_->updateMessageShellOutputLive(activeShellMessageIndex_, activeShellOutput_);
+}
+
+void MainWindow::stopActiveShellProcess() {
+    if (!activeShellProcess_) return;
+    if (shellFlushTimer_) shellFlushTimer_->stop();
+
+    QProcess* proc = activeShellProcess_;
+    activeShellProcess_ = nullptr;
+    disconnect(proc, nullptr, this, nullptr);
+
+    if (proc->state() != QProcess::NotRunning) {
+        proc->terminate();
+        if (!proc->waitForFinished(1500)) {
+            proc->kill();
+            proc->waitForFinished(1000);
+        }
+    }
+
+    QByteArray tail = proc->readAllStandardOutput();
+    if (!tail.isEmpty() && !activeShellTruncated_) {
+        constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+        const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+        const size_t toCopy = std::min(static_cast<size_t>(tail.size()), remaining);
+        activeShellOutput_.append(tail.constData(), toCopy);
+    }
+
+    if (!activeShellOutput_.empty() && activeShellOutput_.back() != '\n') {
+        activeShellOutput_.push_back('\n');
+    }
+    activeShellOutput_ += "[Cancelled by user]";
+    (void)conversation_.updateMessageShellOutput(activeShellMessageIndex_, activeShellOutput_);
+    chatView_->updateMessageShellOutputLive(activeShellMessageIndex_, activeShellOutput_);
+    statusBar()->showMessage("Shell command cancelled.", 3000);
+    proc->deleteLater();
+}
+
+void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& command) {
+    if (activeShellProcess_) {
+        QMessageBox::information(this, "Command Running", "A shell command is already running. Click Stop (or press Esc) to cancel it first.");
+        return;
+    }
+
+    QString warningText = QString("Are you sure you want to execute this command on your machine?\n\n%1").arg(command);
+    if (command.contains(QRegularExpression(R"((?:^|\s)sudo(?:\s|$))"))) {
+        warningText += "\n\nNote: This command uses 'sudo'. Password prompts cannot be entered in the GUI pipe — if it requires a password, use [Copy Command] and run it in your terminal.";
+    }
+
     auto reply = QMessageBox::question(
         this,
         "Confirm Shell Command Execution",
-        QString("Are you sure you want to execute this command on your machine?\n\n%1").arg(command),
+        warningText,
         QMessageBox::Yes | QMessageBox::No
     );
 
-    if (reply == QMessageBox::Yes) {
-        std::string output;
-        int status = platform::executeCommand(command.toStdString(), output);
-        QString resultText = QString("Executed with status %1:\n%2").arg(status).arg(QString::fromStdString(output));
-        conversation_.addMessage(Role::Assistant, command.toStdString(), true, output);
-        refreshActiveSessionView();
+    if (reply != QMessageBox::Yes) {
+        return;
     }
+
+    activeShellMessageIndex_ = messageIndex;
+    activeShellOutput_.clear();
+    activeShellTruncated_ = false;
+    shellOutputDirty_ = false;
+
+    chatView_->updateMessageShellOutputLive(messageIndex, "[Running command...]\n");
+    statusBar()->showMessage("Running shell command (press Stop / Esc to cancel)...");
+
+    auto* proc = new QProcess(this);
+    activeShellProcess_ = proc;
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+
+    sendBtn_->setVisible(false);
+    stopBtn_->setVisible(true);
+
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
+        if (proc != activeShellProcess_) return;
+        QByteArray chunk = proc->readAllStandardOutput();
+        if (chunk.isEmpty() || activeShellTruncated_) return;
+
+        constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+        if (activeShellOutput_.size() + static_cast<size_t>(chunk.size()) > kMaxShellOutputBytes) {
+            const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+            activeShellOutput_.append(chunk.constData(), remaining);
+            activeShellOutput_ += "\n... [Output truncated at 256 KB to stay within memory budget]";
+            activeShellTruncated_ = true;
+        } else {
+            activeShellOutput_.append(chunk.constData(), static_cast<size_t>(chunk.size()));
+        }
+        shellOutputDirty_ = true;
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (proc != activeShellProcess_) return;
+        if (shellFlushTimer_) shellFlushTimer_->stop();
+
+        QByteArray tail = proc->readAllStandardOutput();
+        if (!tail.isEmpty() && !activeShellTruncated_) {
+            constexpr size_t kMaxShellOutputBytes = 256ULL * 1024ULL;
+            const size_t remaining = kMaxShellOutputBytes - activeShellOutput_.size();
+            const size_t toCopy = std::min(static_cast<size_t>(tail.size()), remaining);
+            activeShellOutput_.append(tail.constData(), toCopy);
+        }
+
+        if (activeShellOutput_.empty()) {
+            activeShellOutput_ = (exitCode == 0) ? "[Command completed with no output]" : "";
+        }
+        if (exitStatus == QProcess::CrashExit) {
+            activeShellOutput_ += "\n[Process crashed]";
+        } else if (exitCode != 0) {
+            activeShellOutput_ += "\n[Exit code: " + std::to_string(exitCode) + "]";
+            if (activeShellOutput_.find("a password is required") != std::string::npos ||
+                activeShellOutput_.find("no tty present") != std::string::npos) {
+                activeShellOutput_ += "\n[Tip: Run this command in your terminal using Copy Command to enter your sudo password.]";
+            }
+        }
+
+        const size_t msgIdx = activeShellMessageIndex_;
+        activeShellProcess_ = nullptr;
+        shellOutputDirty_ = false;
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
+
+        (void)conversation_.updateMessageShellOutput(msgIdx, activeShellOutput_);
+        chatView_->updateMessageShellOutputLive(msgIdx, activeShellOutput_);
+        statusBar()->showMessage(QString("Command finished (exit code %1)").arg(exitCode), 4000);
+        proc->deleteLater();
+    });
+
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (proc != activeShellProcess_ || error != QProcess::FailedToStart) return;
+        if (shellFlushTimer_) shellFlushTimer_->stop();
+        const size_t msgIdx = activeShellMessageIndex_;
+        activeShellProcess_ = nullptr;
+        if (!isGenerating_) {
+            sendBtn_->setVisible(true);
+            stopBtn_->setVisible(false);
+        }
+        std::string errMsg = "Failed to start shell process: " + proc->errorString().toStdString();
+        (void)conversation_.updateMessageShellOutput(msgIdx, errMsg);
+        chatView_->updateMessageShellOutputLive(msgIdx, errMsg);
+        statusBar()->showMessage("Failed to start shell command.", 4000);
+        proc->deleteLater();
+    });
+
+    if (shellFlushTimer_) shellFlushTimer_->start();
+
+#if defined(_WIN32)
+    proc->start("cmd.exe", QStringList() << "/c" << command);
+#else
+    proc->start("/bin/sh", QStringList() << "-c" << command);
+#endif
 }
 
 void MainWindow::updateMemoryUsageLabel() {
