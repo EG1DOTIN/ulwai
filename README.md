@@ -1,3 +1,5 @@
+![ULWAI — Ultra-Lightweight AI Assistant](resources/icons/ulwai-icon-128.png)
+
 # ULWAI (ulw-ai-assistant) — Ultra-Lightweight AI Assistant
 
 [![Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FEG1DOTIN%2Fulwai%2Fmain%2FVERSION&search=(%5B0-9.%5D%2B)&label=version&color=blue)](VERSION)
