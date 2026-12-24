@@ -34,6 +34,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <system_error>
 
@@ -176,6 +177,56 @@ void copyToClipboard(const std::string& text) {
 
 #if !defined(_WIN32)
 namespace {
+bool findExecutableInPath(const std::string& name) {
+    if (name.empty()) return false;
+    if (name.find('/') != std::string::npos) {
+        return access(name.c_str(), X_OK) == 0;
+    }
+    const char* pathEnv = std::getenv("PATH");
+    if (!pathEnv || *pathEnv == '\0') return false;
+    std::string_view sv(pathEnv);
+    size_t pos = 0;
+    while (pos <= sv.size()) {
+        size_t sep = sv.find(':', pos);
+        std::string_view dir = (sep == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, sep - pos);
+        if (!dir.empty()) {
+            std::filesystem::path candidate = std::filesystem::path(dir) / name;
+            if (access(candidate.c_str(), X_OK) == 0) {
+                return true;
+            }
+        }
+        if (sep == std::string_view::npos) break;
+        pos = sep + 1;
+    }
+    return false;
+}
+
+bool spawnDetached(std::vector<std::string> args) {
+    if (args.empty()) return false;
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) {
+        argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        setsid();
+        int devNull = open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            dup2(devNull, STDIN_FILENO);
+            dup2(devNull, STDOUT_FILENO);
+            dup2(devNull, STDERR_FILENO);
+            close(devNull);
+        }
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    return true;
+}
+
 bool spawnAndWait(std::vector<std::string> args) {
     if (args.empty()) return false;
     std::vector<char*> argv;
@@ -202,6 +253,108 @@ bool spawnAndWait(std::vector<std::string> args) {
 }
 } // namespace
 #endif
+
+bool openCommandInTerminal(const std::string& command) {
+#if defined(_WIN32)
+    std::string wrapped = "/k " + command;
+    std::wstring wargs(wrapped.begin(), wrapped.end());
+    auto res = reinterpret_cast<intptr_t>(
+        ShellExecuteW(nullptr, L"open", L"cmd.exe", wargs.c_str(), nullptr, SW_SHOWNORMAL));
+    return res > 32;
+#elif defined(__APPLE__)
+    // Run command via osascript in Terminal.app (escape backslashes and quotes for AppleScript)
+    std::string escaped;
+    escaped.reserve(command.size() + 16);
+    for (char c : command) {
+        if (c == '\\' || c == '"') escaped.push_back('\\');
+        escaped.push_back(c);
+    }
+    std::string script = "tell application \"Terminal\" to do script \"" + escaped + "\"";
+    if (!spawnDetached({"osascript", "-e", script})) return false;
+    (void)spawnDetached({"osascript", "-e", "tell application \"Terminal\" to activate"});
+    return true;
+#else
+    // Wrap command so the terminal stays open after exit so users can inspect output
+    std::string wrapped = command + "; printf '\\n[Exit code: %s] Press Enter to close... ' \"$?\"; read -r _";
+
+    const char* envTerm = std::getenv("TERMINAL");
+    std::vector<std::string> candidates;
+    if (envTerm && *envTerm != '\0') {
+        candidates.emplace_back(envTerm);
+    }
+    candidates.insert(candidates.end(), {
+        "x-terminal-emulator",
+        "gnome-terminal",
+        "konsole",
+        "xfce4-terminal",
+        "mate-terminal",
+        "lxterminal",
+        "tilix",
+        "kitty",
+        "alacritty",
+        "xterm"
+    });
+
+    for (const auto& term : candidates) {
+        if (!findExecutableInPath(term)) continue;
+        if (term == "gnome-terminal" || term == "mate-terminal" || term == "tilix") {
+            if (spawnDetached({term, "--", "/bin/sh", "-c", wrapped})) return true;
+        } else if (term == "xfce4-terminal" || term == "lxterminal") {
+            if (spawnDetached({term, "-x", "/bin/sh", "-c", wrapped})) return true;
+        } else if (term == "kitty" || term == "alacritty" || term == "konsole" ||
+                   term == "x-terminal-emulator" || term == "xterm") {
+            if (spawnDetached({term, "-e", "/bin/sh", "-c", wrapped})) return true;
+        } else {
+            if (spawnDetached({term, "-e", "/bin/sh", "-c", wrapped})) return true;
+        }
+    }
+    return false;
+#endif
+}
+
+std::string getSystemEnvironmentSummary() {
+    std::string summary;
+#if defined(_WIN32)
+    summary = "OS: Windows; Shell: cmd.exe";
+#elif defined(__APPLE__)
+    summary = "OS: macOS";
+    if (const char* sh = std::getenv("SHELL"); sh && *sh != '\0') {
+        summary += std::string("; Shell: ") + sh;
+    }
+#else
+    summary = "OS: Linux";
+    std::ifstream osRelease("/etc/os-release");
+    if (osRelease.is_open()) {
+        std::string line;
+        while (std::getline(osRelease, line)) {
+            if (line.starts_with("PRETTY_NAME=")) {
+                std::string val = line.substr(12);
+                if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
+                    val = val.substr(1, val.size() - 2);
+                }
+                if (!val.empty()) {
+                    summary = "OS: " + val;
+                }
+                break;
+            }
+        }
+    }
+    if (const char* de = std::getenv("XDG_CURRENT_DESKTOP"); de && *de != '\0') {
+        summary += std::string("; Desktop: ") + de;
+    } else if (const char* disp = std::getenv("DISPLAY"); !disp || *disp == '\0') {
+        if (const char* way = std::getenv("WAYLAND_DISPLAY"); !way || *way == '\0') {
+            summary += "; Desktop: headless (no GUI display)";
+        }
+    }
+    if (const char* sh = std::getenv("SHELL"); sh && *sh != '\0') {
+        summary += std::string("; Shell: ") + sh;
+    }
+    if (const char* term = std::getenv("TERM"); term && *term != '\0') {
+        summary += std::string("; TERM: ") + term;
+    }
+#endif
+    return summary;
+}
 
 void openFileInDefaultEditor(const std::filesystem::path& path) {
 #if defined(_WIN32)

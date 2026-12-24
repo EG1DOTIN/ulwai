@@ -48,6 +48,8 @@ public slots:
 
 signals:
     void shellCommandConfirmed(size_t messageIndex, const QString& command);
+    void shellOpenInTerminalRequested(size_t messageIndex, const QString& command);
+    void shellFixWithAiRequested(size_t messageIndex, const QString& command, const QString& output);
     void fontSizeChanged(int newSize);
     void codeCopied(const QString& snippet);
 
@@ -61,6 +63,7 @@ private:
     struct ShellCommandRef {
         size_t messageIndex{0};
         std::string command;
+        std::string output;
     };
 
     int fontSize_{13};

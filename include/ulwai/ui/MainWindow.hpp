@@ -101,6 +101,8 @@ private slots:
     void onAboutRequested();
     void onExportRequested();
     void onShellCommandConfirmed(size_t messageIndex, const QString& command);
+    void onShellOpenInTerminalRequested(size_t messageIndex, const QString& command);
+    void onShellFixWithAiRequested(size_t messageIndex, const QString& command, const QString& output);
 
     void onTokenReceived(const QString& token);
     void onWorkerFinished(const QString& fullText, const QString& error);
@@ -159,6 +161,7 @@ private:
 
     void stopActiveShellProcess();
     void flushShellOutputLive();
+    void submitPromptInternal(const QString& promptText, AssistantMode mode);
 
     void setupUi();
     void refreshActiveSessionView();

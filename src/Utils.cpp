@@ -130,6 +130,102 @@ std::string stripShellMarkdown(std::string_view input) {
     return result;
 }
 
+bool isInteractiveShellCommand(std::string_view command) noexcept {
+    auto trim = [](std::string_view sv) noexcept {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+
+    auto nextToken = [](std::string_view& sv) noexcept -> std::string_view {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        if (sv.empty()) return {};
+        size_t end = 0;
+        while (end < sv.size() && !std::isspace(static_cast<unsigned char>(sv[end]))) ++end;
+        std::string_view tok = sv.substr(0, end);
+        sv.remove_prefix(end);
+        return tok;
+    };
+
+    auto segmentIsInteractive = [&](std::string_view seg) noexcept -> bool {
+        seg = trim(seg);
+        if (seg.empty()) return false;
+
+        std::string_view rest = seg;
+        std::string_view cmd = nextToken(rest);
+        // Skip leading env assignments (e.g., FOO=bar cmd)
+        while (!cmd.empty() && cmd.find('=') != std::string_view::npos) {
+            cmd = nextToken(rest);
+        }
+        if (cmd.empty()) return false;
+
+        // Strip directory prefix (e.g., /usr/bin/top -> top)
+        if (auto slash = cmd.rfind('/'); slash != std::string_view::npos) {
+            cmd = cmd.substr(slash + 1);
+        }
+
+        // Privilege escalation always may require password / TTY unless explicitly non-interactive (-n)
+        if (cmd == "sudo" || cmd == "su" || cmd == "pkexec") {
+            return true;
+        }
+
+        if (cmd == "top") {
+            // `top -b` is batch/non-interactive; bare `top` requires a TTY
+            std::string_view r = rest;
+            std::string_view arg;
+            while (!(arg = nextToken(r)).empty()) {
+                if (arg.starts_with("-") && arg.find('b') != std::string_view::npos) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        constexpr std::string_view kInteractiveCmds[] = {
+            "htop", "btop", "atop", "glances", "nmon", "iotop", "iftop", "nvtop",
+            "vim", "nvim", "vi", "nano", "emacs", "pico", "micro",
+            "less", "more", "man", "info",
+            "ssh", "sftp", "telnet", "ftp",
+            "tmux", "screen", "mc", "ranger", "nnn", "lf", "ncdu", "fzf",
+            "gdb", "lldb", "passwd", "visudo", "nmtui", "alsamixer", "pulsemixer",
+            "dpkg-reconfigure", "aptitude", "raspi-config"
+        };
+        for (std::string_view ic : kInteractiveCmds) {
+            if (cmd == ic) return true;
+        }
+
+        // `crontab -e` or `systemctl edit`
+        if (cmd == "crontab") {
+            std::string_view r = rest;
+            std::string_view arg;
+            while (!(arg = nextToken(r)).empty()) {
+                if (arg == "-e" || arg == "-i") return true;
+            }
+        }
+        return false;
+    };
+
+    // Split on shell separators (|, ;, &&, ||) ignoring quotes lightly
+    bool inSingle = false;
+    bool inDouble = false;
+    size_t segStart = 0;
+    for (size_t i = 0; i < command.size(); ++i) {
+        char c = command[i];
+        if (c == '\'' && !inDouble) inSingle = !inSingle;
+        else if (c == '"' && !inSingle) inDouble = !inDouble;
+        else if (!inSingle && !inDouble && (c == '|' || c == ';' || c == '&')) {
+            if (segmentIsInteractive(command.substr(segStart, i - segStart))) {
+                return true;
+            }
+            if ((c == '|' || c == '&') && i + 1 < command.size() && command[i + 1] == c) {
+                ++i;
+            }
+            segStart = i + 1;
+        }
+    }
+    return segmentIsInteractive(command.substr(segStart));
+}
+
 std::vector<CodeBlock> extractCodeBlocks(std::string_view text) {
     std::vector<CodeBlock> blocks;
     if (text.empty()) return blocks;
@@ -490,6 +586,12 @@ size_t parseCopyBlockIndex(std::string_view url, bool& ok) {
         knownScheme = true;
     } else if (s.starts_with("shell-copy://")) {
         s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-term://")) {
+        s = s.substr(13);
+        knownScheme = true;
+    } else if (s.starts_with("shell-fix://")) {
+        s = s.substr(12);
         knownScheme = true;
     }
 

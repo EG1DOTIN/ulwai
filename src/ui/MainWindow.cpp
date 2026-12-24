@@ -48,7 +48,6 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPointer>
-#include <QRegularExpression>
 #include <fstream>
 #include <filesystem>
 
@@ -446,6 +445,8 @@ void MainWindow::setupUi() {
 
     chatView_ = new ChatBubbleView(chatContainer);
     connect(chatView_, &ChatBubbleView::shellCommandConfirmed, this, &MainWindow::onShellCommandConfirmed);
+    connect(chatView_, &ChatBubbleView::shellOpenInTerminalRequested, this, &MainWindow::onShellOpenInTerminalRequested);
+    connect(chatView_, &ChatBubbleView::shellFixWithAiRequested, this, &MainWindow::onShellFixWithAiRequested);
     connect(chatView_, &ChatBubbleView::codeCopied, this, [this](const QString& snippet) {
         int lines = snippet.count('\n') + 1;
         statusBar()->showMessage(QString("✔ Copied %1 line%2 of code to clipboard!")
@@ -600,11 +601,17 @@ void MainWindow::onSendClicked() {
         onRemoveAttachmentClicked();
     }
 
-    AssistantMode mode = getSelectedMode();
+    promptInput_->clear();
+    submitPromptInternal(QString::fromStdString(fullPrompt), getSelectedMode());
+}
+
+void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode mode) {
+    if (isGenerating_) return;
+
+    std::string fullPrompt = promptText.toStdString();
     bool isShell = (mode == AssistantMode::Shell);
 
     conversation_.addMessage(Role::User, fullPrompt, isShell);
-    promptInput_->clear();
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->selectSession(conversation_.currentSession().id);
 
@@ -617,7 +624,10 @@ void MainWindow::onSendClicked() {
 
     std::string sys = config_.system_prompt;
     if (mode == AssistantMode::Shell) {
-        sys = "You are a shell command expert. Respond with ONLY the single line raw shell command that fulfills the user request. No markdown fences, no explanations.";
+        sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
+              ". Respond with ONLY the exact single-line raw shell command that works on this system. "
+              "Prefer non-interactive flags when appropriate (e.g. `top -b -n 1` instead of bare `top` for quick snapshots, "
+              "or avoid missing desktop-specific apps). No markdown fences, no explanations.";
     } else if (mode == AssistantMode::Code && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code formatted inside a markdown code block with the appropriate language identifier (e.g. ```python\n...\n```). Do not include conversational explanations or introductory text.";
     }
@@ -1144,26 +1154,62 @@ void MainWindow::stopActiveShellProcess() {
     proc->deleteLater();
 }
 
+void MainWindow::onShellOpenInTerminalRequested(size_t messageIndex, const QString& command) {
+    if (platform::openCommandInTerminal(command.toStdString())) {
+        const std::string msg = "[Opened in system terminal]";
+        (void)conversation_.updateMessageShellOutput(messageIndex, msg);
+        chatView_->updateMessageShellOutputLive(messageIndex, msg);
+        statusBar()->showMessage("Opened command in system terminal.", 3000);
+    } else {
+        const std::string err = "Could not locate a system terminal emulator. Use [Copy Command] and run it manually.";
+        (void)conversation_.updateMessageShellOutput(messageIndex, err);
+        chatView_->updateMessageShellOutputLive(messageIndex, err);
+        statusBar()->showMessage("No terminal emulator found.", 4000);
+    }
+}
+
+void MainWindow::onShellFixWithAiRequested(size_t /*messageIndex*/, const QString& command, const QString& output) {
+    if (isGenerating_) return;
+    QString errSnippet = output.trimmed();
+    if (errSnippet.size() > 1500) {
+        errSnippet = errSnippet.left(1500) + "...";
+    }
+    QString fixPrompt = QString("The command `%1` failed on my system (%2) with output:\n%3\nSuggest a working single-line command for my system.")
+                            .arg(command)
+                            .arg(QString::fromStdString(platform::getSystemEnvironmentSummary()))
+                            .arg(errSnippet);
+    if (modeShellRadio_) {
+        modeShellRadio_->setChecked(true);
+    }
+    submitPromptInternal(fixPrompt, AssistantMode::Shell);
+}
+
 void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& command) {
     if (activeShellProcess_) {
         QMessageBox::information(this, "Command Running", "A shell command is already running. Click Stop (or press Esc) to cancel it first.");
         return;
     }
 
-    QString warningText = QString("Are you sure you want to execute this command on your machine?\n\n%1").arg(command);
-    if (command.contains(QRegularExpression(R"((?:^|\s)sudo(?:\s|$))"))) {
-        warningText += "\n\nNote: This command uses 'sudo'. Password prompts cannot be entered in the GUI pipe — if it requires a password, use [Copy Command] and run it in your terminal.";
-    }
+    // Only prompt when the command appears interactive/TUI or uses sudo (avoid double confirmation on normal commands)
+    if (utils::isInteractiveShellCommand(command.toStdString())) {
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("Interactive / Sudo Command Detected");
+        msgBox.setIcon(QMessageBox::Information);
+        msgBox.setText(QString("This command appears to need an interactive terminal or password:\n\n%1").arg(command));
+        msgBox.setInformativeText("Full-screen tools (top, htop, vim, nano, ssh) and sudo prompts cannot run interactively inside the chat pipe.");
+        QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::AcceptRole);
+        QPushButton* runHereBtn = msgBox.addButton("Run Here Anyway", QMessageBox::ActionRole);
+        msgBox.addButton("Cancel", QMessageBox::RejectRole);
+        msgBox.setDefaultButton(termBtn);
+        msgBox.exec();
 
-    auto reply = QMessageBox::question(
-        this,
-        "Confirm Shell Command Execution",
-        warningText,
-        QMessageBox::Yes | QMessageBox::No
-    );
-
-    if (reply != QMessageBox::Yes) {
-        return;
+        if (msgBox.clickedButton() == termBtn) {
+            onShellOpenInTerminalRequested(messageIndex, command);
+            return;
+        }
+        if (msgBox.clickedButton() != runHereBtn) {
+            return;
+        }
     }
 
     activeShellMessageIndex_ = messageIndex;
@@ -1177,6 +1223,9 @@ void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& com
     auto* proc = new QProcess(this);
     activeShellProcess_ = proc;
     proc->setProcessChannelMode(QProcess::MergedChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("TERM", "dumb");
+    proc->setProcessEnvironment(env);
 
     sendBtn_->setVisible(false);
     stopBtn_->setVisible(true);
@@ -1217,10 +1266,15 @@ void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& com
         if (exitStatus == QProcess::CrashExit) {
             activeShellOutput_ += "\n[Process crashed]";
         } else if (exitCode != 0) {
-            activeShellOutput_ += "\n[Exit code: " + std::to_string(exitCode) + "]";
+            if (!activeShellOutput_.empty() && activeShellOutput_.back() != '\n') {
+                activeShellOutput_.push_back('\n');
+            }
+            activeShellOutput_ += "[Exit code: " + std::to_string(exitCode) + "]";
             if (activeShellOutput_.find("a password is required") != std::string::npos ||
-                activeShellOutput_.find("no tty present") != std::string::npos) {
-                activeShellOutput_ += "\n[Tip: Run this command in your terminal using Copy Command to enter your sudo password.]";
+                activeShellOutput_.find("no tty present") != std::string::npos ||
+                activeShellOutput_.find("failed tty get") != std::string::npos ||
+                activeShellOutput_.find("TERM environment variable") != std::string::npos) {
+                activeShellOutput_ += "\n[Tip: Click Open in Terminal to run this interactive command directly.]";
             }
         }
 

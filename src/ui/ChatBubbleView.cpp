@@ -115,17 +115,37 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg, size_t message
         if (msg.is_shell_command) {
             std::string cmd = utils::stripShellMarkdown(msg.content);
             size_t cmdIdx = currentShellCommands_.size();
-            currentShellCommands_.push_back({messageIndex, cmd});
+            currentShellCommands_.push_back({messageIndex, cmd, msg.shell_command_output});
+            const bool isInteractive = utils::isInteractiveShellCommand(cmd);
+            const bool hasFailure = !msg.shell_command_output.empty() &&
+                ((msg.shell_command_output.find("[Exit code:") != std::string::npos &&
+                  msg.shell_command_output.find("[Exit code: 0]") == std::string::npos) ||
+                 msg.shell_command_output.find("not found") != std::string::npos ||
+                 msg.shell_command_output.find("Failed to start") != std::string::npos ||
+                 msg.shell_command_output.find("[Process crashed]") != std::string::npos);
+
             html.append("<table class='shell-box' width='100%' cellpadding='0' cellspacing='0'>");
             html.append("<tr><td class='shell-cell'>");
-            html.append("<div class='shell-title'>⚡ Generated Shell Command</div>");
+            html.append("<div class='shell-title'>⚡ Generated Shell Command");
+            if (isInteractive) {
+                html.append(" <span style='color: #fbbf24; font-weight: normal; font-size: 0.9em;'>(interactive / TTY recommended)</span>");
+            }
+            html.append("</div>");
             html.append("<div class='shell-cmd'>" + QString::fromStdString(utils::escapeHtml(cmd)) + "</div>");
             html.append("<div style='margin-top: 8px;'>");
             html.append("<a href='shell-exec://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #10a37f;'>[▶ Execute]</a>");
             html.append("&nbsp;&nbsp;&nbsp;");
+            html.append("<a href='shell-term://" + QString::number(cmdIdx) +
+                        "' class='copy-btn-link' style='color: #f59e0b;'>[🖥 Open in Terminal]</a>");
+            html.append("&nbsp;&nbsp;&nbsp;");
             html.append("<a href='shell-copy://" + QString::number(cmdIdx) +
                         "' class='copy-btn-link' style='color: #38bdf8;'>[📋 Copy Command]</a>");
+            if (hasFailure) {
+                html.append("&nbsp;&nbsp;&nbsp;");
+                html.append("<a href='shell-fix://" + QString::number(cmdIdx) +
+                            "' class='copy-btn-link' style='color: #f87171;'>[↻ Fix with AI]</a>");
+            }
             html.append("</div>");
 
             if (!msg.shell_command_output.empty()) {
@@ -307,6 +327,22 @@ void ChatBubbleView::onAnchorClicked(const QUrl& link) {
         if (ok && idx < currentShellCommands_.size()) {
             const auto& ref = currentShellCommands_[idx];
             emit shellCommandConfirmed(ref.messageIndex, QString::fromStdString(ref.command));
+        }
+    } else if (scheme == "shell-term") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            const auto& ref = currentShellCommands_[idx];
+            emit shellOpenInTerminalRequested(ref.messageIndex, QString::fromStdString(ref.command));
+        }
+    } else if (scheme == "shell-fix") {
+        bool ok = false;
+        size_t idx = utils::parseCopyBlockIndex(link.toString().toStdString(), ok);
+        if (ok && idx < currentShellCommands_.size()) {
+            const auto& ref = currentShellCommands_[idx];
+            emit shellFixWithAiRequested(ref.messageIndex,
+                                         QString::fromStdString(ref.command),
+                                         QString::fromStdString(ref.output));
         }
     } else if (scheme == "shell-copy") {
         bool ok = false;

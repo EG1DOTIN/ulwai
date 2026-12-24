@@ -189,8 +189,9 @@ int CliRunner::executeSinglePrompt(
 {
     std::string sys = systemPrompt;
     if (isShellMode) {
-        sys = "You are a shell command expert. Respond with ONLY the exact single-line raw shell command "
-              "that accomplishes the user's request. No explanations, no markdown fences, no formatting.";
+        sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
+              ". Respond with ONLY the exact single-line raw shell command that works on this system. "
+              "Prefer non-interactive flags when appropriate. No explanations, no markdown fences, no formatting.";
     } else if (isCodeMode && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code without explanations or prose.";
     }

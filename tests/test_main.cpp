@@ -393,12 +393,28 @@ void testUtilsEdgeCases() {
     CHECK(ulwai::utils::parseCopyBlockIndex("copy://block/5", copyOk) == 5 && copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("copy-code://block/99", copyOk) == 99 && copyOk);
 
+    // Interactive/TUI/sudo command detection
+    CHECK(ulwai::utils::isInteractiveShellCommand("top"));
+    CHECK(!ulwai::utils::isInteractiveShellCommand("top -b -n 1"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("/usr/bin/top"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("htop"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("sudo apt update"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("echo hi && sudo ls"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("vim ~/.bashrc"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("crontab -e"));
+    CHECK(!ulwai::utils::isInteractiveShellCommand("ls -la /tmp"));
+    CHECK(!ulwai::utils::isInteractiveShellCommand("uname -a"));
+    CHECK(!ulwai::utils::isInteractiveShellCommand("apt list --upgradable 2>/dev/null | wc -l"));
+    CHECK(!ulwai::platform::getSystemEnvironmentSummary().empty());
+
     // Invalid scheme, huge overflow, or empty
     CHECK(ulwai::utils::parseCopyBlockIndex("invalid://foo", copyOk) == 0 && !copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("invalid://foo123", copyOk) == 0 && !copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("copy://999999999999999999999999999999", copyOk) == 0 && !copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("shell-exec://7", copyOk) == 7 && copyOk);
     CHECK(ulwai::utils::parseCopyBlockIndex("shell-copy://12", copyOk) == 12 && copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("shell-term://3", copyOk) == 3 && copyOk);
+    CHECK(ulwai::utils::parseCopyBlockIndex("shell-fix://5", copyOk) == 5 && copyOk);
     // Unsafe URL schemes in markdown links/images must be neutralized
     std::string xssLinkHtml = ulwai::utils::markdownToHtml("[click](javascript:alert(1)) ![img](javascript:alert(2))");
     CHECK(xssLinkHtml.find("javascript:") == std::string::npos);

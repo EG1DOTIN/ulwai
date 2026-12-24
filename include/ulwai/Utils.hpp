@@ -26,6 +26,12 @@ namespace ulwai::utils {
 void escapeHtmlToStream(std::ostream& out, std::string_view text);
 
 [[nodiscard]] std::string stripShellMarkdown(std::string_view input);
+
+/**
+ * @brief Returns true if a shell command likely requires an interactive TTY or sudo password
+ *        (e.g., top without -b, htop, btop, vim, nano, less, man, ssh, sudo, su).
+ */
+[[nodiscard]] bool isInteractiveShellCommand(std::string_view command) noexcept;
 [[nodiscard]] std::string formatLanguageLabel(std::string_view lang);
 [[nodiscard]] bool hasSignificantNaturalLanguageScript(std::string_view text);
 [[nodiscard]] bool isLikelyPureCode(std::string_view text, std::string& detectedLang);
