@@ -1191,7 +1191,8 @@ UpdateCheckResult checkForUpdatesOnline(long timeoutSeconds, const std::atomic<b
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
     ulwai::net::configureCurlCancellation(curl.get(), cancelFlag);
-    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "ULWAI-Agent/2.0.0");
+    std::string userAgent = "ULWAI-AI-Assistant/" + std::string(ulwai::getVersion());
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, userAgent.c_str());
 
     CURLcode res = curl_easy_perform(curl.get());
     if (res == CURLE_OK) {

@@ -45,7 +45,7 @@ SettingsDialog::SettingsDialog(Config& config, ConversationManager& conversation
     : QDialog(parent), config_(config), conversation_(conversation)
 {
     QString ver = QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size()));
-    setWindowTitle("ULWAI Agent Settings v" + ver);
+    setWindowTitle("ULWAI Assistant Settings v" + ver);
     resize(640, 620);
     setStyleSheet(QString::fromStdString(getSettingsDialogStylesheet(config_.font_size)));
     setupUi();
@@ -168,7 +168,7 @@ void SettingsDialog::setupUi() {
     providerScroll->setWidget(providerTab);
     tabs->addTab(providerScroll, "Providers");
 
-    // Tab 2: Agent Behavior
+    // Tab 2: Assistant Behavior
     auto* behaviorTab = new QWidget();
     auto* behaviorLayout = new QVBoxLayout(behaviorTab);
     behaviorLayout->setContentsMargins(14, 14, 14, 14);

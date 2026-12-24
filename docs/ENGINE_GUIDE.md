@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Engine & Provider Deep-Dive Guide
+# ULWAI AI Assistant — Engine & Provider Deep-Dive Guide
 
 > **Comprehensive reference, configuration steps, and developer guide for all 7 supported AI backends.**
 

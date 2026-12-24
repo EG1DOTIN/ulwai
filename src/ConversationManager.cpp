@@ -183,7 +183,7 @@ std::unique_ptr<IApiClient> ConversationManager::createClient(
             config.openrouter.api_key,
             config.openrouter.model,
             config.openrouter.endpoint,
-            "https://github.com/ulw-ai-agent",
+            "https://github.com/EG1DOTIN/ulwai",
             config.temperature,
             config.max_tokens
         );
@@ -375,6 +375,60 @@ bool ConversationManager::loadSession(const std::string& sessionId) {
     } catch (...) {
         return false;
     }
+}
+
+bool ConversationManager::renameSession(const std::string& sessionId, const std::string& newTitle) {
+    if (!isSafeSessionId(sessionId) || newTitle.empty()) return false;
+    if (session_.id == sessionId) {
+        session_.title = newTitle;
+        session_.updated_at = utils::getCurrentTimeReadable();
+        return saveCurrentSession();
+    }
+
+    std::filesystem::path filePath = history_dir_ / (sessionId + ".json");
+    std::error_code ec;
+    if (!std::filesystem::exists(filePath, ec) || ec) return false;
+
+    std::ifstream in(filePath);
+    if (!in.is_open()) return false;
+
+    json j;
+    try {
+        in >> j;
+    } catch (...) {
+        return false;
+    }
+    in.close();
+
+    std::string updatedAt = utils::getCurrentTimeReadable();
+    j["title"] = newTitle;
+    j["updated_at"] = updatedAt;
+
+    if (!writeFileAtomically(filePath, j.dump(2))) {
+        return false;
+    }
+
+    if (!metadataCacheValid_) {
+        (void)listSessions();
+    }
+    bool found = false;
+    for (auto& m : cachedMetadata_) {
+        if (m.id == sessionId) {
+            m.title = newTitle;
+            m.updated_at = updatedAt;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        cachedMetadata_.push_back({sessionId, newTitle, updatedAt, j.value("engine", config_.default_engine)});
+    }
+    std::sort(cachedMetadata_.begin(), cachedMetadata_.end(), [](const SessionMetadata& a, const SessionMetadata& b) {
+        if (a.updated_at != b.updated_at) return a.updated_at > b.updated_at;
+        return a.id > b.id;
+    });
+    updateMetadataIndexFile();
+    return true;
 }
 
 bool ConversationManager::deleteSession(const std::string& sessionId) {

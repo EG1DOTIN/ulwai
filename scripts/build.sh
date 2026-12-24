@@ -9,7 +9,7 @@ BUILD_TYPE="${1:-Release}"
 VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.0.0")
 
 echo "=================================================="
-echo " Building ULWAI AI Agent v${VERSION} (${BUILD_TYPE})"
+echo " Building ULWAI AI Assistant v${VERSION} (${BUILD_TYPE})"
 echo " Root: ${ROOT_DIR}"
 echo "=================================================="
 

@@ -36,6 +36,7 @@ public:
     void newSession(const std::string& title = "New Conversation");
     [[nodiscard]] bool loadSession(const std::string& sessionId);
     [[nodiscard]] bool saveCurrentSession();
+    [[nodiscard]] bool renameSession(const std::string& sessionId, const std::string& newTitle);
     [[nodiscard]] bool deleteSession(const std::string& sessionId);
 
     [[nodiscard]] std::vector<SessionMetadata> listSessions() const;

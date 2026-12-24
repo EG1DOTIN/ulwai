@@ -105,7 +105,7 @@ jobs:
           mkdir -p "packaging/dist"
 
           # Copy compiled binaries and essential metadata
-          cp build-mingw/ulw-ai-agent.exe "${STAGE}/"
+          cp build-mingw/ulw-ai-assistant.exe "${STAGE}/"
           cp build-mingw/ulwai.exe "${STAGE}/"
           cp build-mingw/ulwai-cli.exe "${STAGE}/"
           cp README.md LICENSE "${STAGE}/"
@@ -115,9 +115,9 @@ jobs:
 
           # Deploy Qt runtime plugins and libraries
           if command -v windeployqt6 &>/dev/null; then
-            windeployqt6 --release --no-translations "${STAGE}/ulw-ai-agent.exe" || true
+            windeployqt6 --release --no-translations "${STAGE}/ulwai.exe" || true
           elif command -v windeployqt &>/dev/null; then
-            windeployqt --release --no-translations "${STAGE}/ulw-ai-agent.exe" || true
+            windeployqt --release --no-translations "${STAGE}/ulwai.exe" || true
           fi
 
           # Copy essential MinGW runtime and dynamic library dependencies
@@ -211,11 +211,11 @@ jobs:
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             echo "TAG_NAME=${{ github.ref_name }}" >> $GITHUB_OUTPUT
-            echo "RELEASE_NAME=ULWAI AI Agent ${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "RELEASE_NAME=ULWAI AI Assistant ${{ github.ref_name }}" >> $GITHUB_OUTPUT
             echo "PRERELEASE=false" >> $GITHUB_OUTPUT
           else
             echo "TAG_NAME=latest-build" >> $GITHUB_OUTPUT
-            echo "RELEASE_NAME=ULWAI AI Agent - Portable Continuous Build (v${VERSION})" >> $GITHUB_OUTPUT
+            echo "RELEASE_NAME=ULWAI AI Assistant - Portable Continuous Build (v${VERSION})" >> $GITHUB_OUTPUT
             echo "PRERELEASE=true" >> $GITHUB_OUTPUT
           fi
 

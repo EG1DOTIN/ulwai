@@ -12,10 +12,10 @@ namespace ulwai {
 
 class OpenRouterClient : public OpenAIClient {
 public:
-    OpenRouterClient(std::string api_key,
+    explicit OpenRouterClient(std::string api_key,
                      std::string model = "meta-llama/llama-3.1-8b-instruct:free",
                      std::string endpoint = "https://openrouter.ai/api/v1/chat/completions",
-                     std::string referer = "https://github.com/ulw-ai-agent",
+                     std::string referer = "https://github.com/EG1DOTIN/ulwai",
                      double temperature = 0.7,
                      int max_tokens = 2048);
 

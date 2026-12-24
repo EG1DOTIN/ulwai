@@ -143,15 +143,16 @@ private:
     std::string attachedFileContent_;
 
     AiWorker* currentWorker_{nullptr};
-    AgentMode activeRequestMode_{AgentMode::Chat};
+    AssistantMode activeRequestMode_{AssistantMode::Chat};
     std::string accumulatedStreamText_;
     bool isGenerating_{false};
     int zoomDeltaAccumulator_{0};
     UpdateCheckWorker* updateWorker_{nullptr};
+    QTimer* zoomSaveTimer_{nullptr};
 
     void setupUi();
     void refreshActiveSessionView();
-    [[nodiscard]] AgentMode getSelectedMode() const noexcept;
+    [[nodiscard]] AssistantMode getSelectedMode() const noexcept;
 };
 
 } // namespace ulwai::ui

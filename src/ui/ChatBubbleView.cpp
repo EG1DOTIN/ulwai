@@ -152,7 +152,7 @@ void ChatBubbleView::renderFromCache() {
     if (cachedMessages_.empty()) {
         html.append("<div style='text-align: center; margin-top: 80px; color: #71717a;'>");
         html.append("<h2 style='color: #d4d4d8;'>How can I help you today?</h2>");
-        html.append("<p style='color: #a1a1aa;'>ULWAI is an ultra-lightweight AI agent working under 100MB RAM.</p>");
+        html.append("<p style='color: #a1a1aa;'>ULWAI is an ultra-lightweight AI assistant working under 100MB RAM.</p>");
         html.append("<p style='font-size: 11px; color: #52525b; margin-top: 12px;'>Tip: Use Ctrl + Mouse Scroll to zoom in/out.</p>");
         html.append("</div>");
         html.append("</body></html>");

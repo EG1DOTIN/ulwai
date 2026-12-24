@@ -1,4 +1,4 @@
-# ULWAI (ulw-ai-agent) — Ultra-Lightweight AI Agent
+# ULWAI (ulw-ai-assistant) — Ultra-Lightweight AI Assistant
 
 [![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](VERSION)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -7,13 +7,13 @@
 
 > **Current Version:** `v2.0.0` (Managed via single source of truth in [`VERSION`](VERSION))
 > 
-> **High-performance, native C++20 AI Agent for Desktop & Terminal — Operates strictly under 100 MB of RAM with full UI.**
+> **High-performance, native C++20 AI Assistant for Desktop & Terminal — Operates strictly under 100 MB of RAM with full UI.**
 
-**ULWAI** (`ulw-ai-agent`) is a high-performance, native C++20 desktop and terminal AI assistant. It combines an intuitive desktop chat experience with a fast, powerful terminal interface, featuring zero heavy runtimes (no Electron, no webview bloat, no Node.js, no Python overhead) and sub-second startup times.
+**ULWAI** (`ulw-ai-assistant`) is a high-performance, native C++20 desktop and terminal AI assistant. It combines an intuitive desktop chat experience with a fast, powerful terminal interface, featuring zero heavy runtimes (no Electron, no webview bloat, no Node.js, no Python overhead) and sub-second startup times.
 
-![ULWAI AI Agent Desktop GUI Showcase — Native C++20 Qt6 interface using 71 MB RAM](docs/images/ulwai-showcase.png)
+![ULWAI AI Assistant Desktop GUI Showcase — Native C++20 Qt6 interface using 71 MB RAM](docs/images/ulwai-showcase.png)
 
-*ULWAI Desktop GUI running natively in Qt6 — multi-engine & model switching, live history search, Chat / Code (`-c`) / Shell Agent (`-s`) modes, and only **71 MB RAM** used.*
+*ULWAI Desktop GUI running natively in Qt6 — multi-engine & model switching, live history search, Chat / Code (`-c`) / Shell Mode (`-s`) modes, and only **71 MB RAM** used.*
 
 ---
 
@@ -36,7 +36,7 @@
   - **OpenRouter:** Access hundreds of top open-source and proprietary models through a single aggregator.
   - **xAI Grok:** Native xAI Grok API support (`grok-beta`, `grok-2`).
   - **Hugging Face:** Hugging Face Serverless Inference API.
-- **Shell Agent Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
+- **Shell Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
 - **Portability:** Strictly cross-platform C++20 (Linux, Windows, macOS). No hardcoded system paths; all configurations and history are managed relative to user config standards (`~/.config/ulwai` on Linux/macOS, `%APPDATA%\ulwai` on Windows).
 - **Standalone CLI Binary (`ulwai-cli`):** Zero Qt dependencies; can be compiled and deployed on headless servers, containers, or legacy systems with tiny footprint (<15 MB RAM, ~700 KB binary).
 
@@ -124,7 +124,7 @@ ctest --test-dir build --output-on-failure
 
 The build produces three binaries in `build/`:
 - `ulwai`: Short alias binary (launches GUI or CLI depending on arguments).
-- `ulw-ai-agent`: Canonical full application binary name.
+- `ulw-ai-assistant`: Canonical full application binary name.
 - `ulwai-cli`: Dedicated pure-terminal binary (**zero Qt dependencies**).
 
 ### Option B: Build Pure-Terminal CLI Only (Zero Qt Dependencies)
@@ -158,7 +158,7 @@ ctest --test-dir build-debug --output-on-failure
 
 ## 🖥️ How to Use the Desktop GUI
 
-Run `./build/ulwai` or `./build/ulw-ai-agent` without arguments in an active desktop session:
+Run `./build/ulwai` or `./build/ulw-ai-assistant` without arguments in an active desktop session:
 ```bash
 ./build/ulwai
 # or explicitly:
@@ -174,8 +174,8 @@ Run `./build/ulwai` or `./build/ulw-ai-agent` without arguments in an active des
    - Every generated code block is displayed with syntax highlighting and a language badge. Hover over the top bar of the code block and click `Copy` to immediately copy the snippet to your system clipboard.
 4. **Attaching Files for Analysis:**
    - Click the `📎` paperclip button next to the prompt box to attach source code, config files, or logs. ULWAI injects the file contents into your prompt with clear context delimiters.
-5. **Interactive Shell Agent Mode:**
-   - Toggle the `Shell Agent` option to request system commands. When the AI proposes a shell command, ULWAI displays a safety confirmation dialog showing the exact command. Clicking **Execute** runs the command locally and feeds the console output back into the conversation context.
+5. **Interactive Shell Mode:**
+   - Toggle the `Shell Mode` option to request system commands. When the AI proposes a shell command, ULWAI displays a safety confirmation dialog showing the exact command. Clicking **Execute** runs the command locally and feeds the console output back into the conversation context.
 6. **Zooming & Text Scaling:**
    - Hold `Ctrl` and scroll your mouse wheel (`Ctrl + Scroll`) inside the chat view to smoothly adjust font size from 9pt to 32pt.
 7. **Session Management & Renaming:**
@@ -206,7 +206,7 @@ Forces the AI to generate only executable code with zero conversational chatter 
 ./build/ulwai -c "quicksort implementation in modern C++20"
 ```
 
-### 3. Safe Shell Agent Mode (`-s`, `--shell`)
+### 3. Safe Shell Mode (`-s`, `--shell`)
 Instructs the AI to translate your natural language goal into a system shell command, displays the command with syntax highlighting, and asks for confirmation:
 ```bash
 ./build/ulwai -s "find all files larger than 100MB in /var/log"
@@ -338,7 +338,7 @@ All user settings, preferences, and session histories are saved strictly accordi
 ### Complete `config.json` Schema Reference:
 ```json
 {
-  "app_name": "ulw-ai-agent",
+  "app_name": "ulw-ai-assistant",
   "default_engine": "pollinations",
   "system_prompt": "You are ULWAI, an expert, concise C++ and software engineering assistant.",
   "temperature": 0.7,
@@ -490,7 +490,7 @@ Whenever [`VERSION`](VERSION) is modified:
 
 - **Direct Connections Only:** All requests travel directly from your local machine to the provider's API endpoint via HTTPS. There are zero intermediary proxy servers or telemetry beacons.
 - **No Hardcoded Credentials:** No keys or tokens are stored in the source code.
-- **Interactive Shell Safety:** Shell Agent Mode (`-s`) will **never** execute an OS command without explicit user confirmation (`[y/N]`).
+- **Interactive Shell Safety:** Shell Mode (`-s`) will **never** execute an OS command without explicit user confirmation (`[y/N]`).
 - **Open Source & Auditable:** All network callbacks and filesystem operations are fully transparent and documented in C++20.
 
 ---

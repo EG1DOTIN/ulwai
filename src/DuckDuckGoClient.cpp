@@ -24,6 +24,7 @@
 #include "ulwai/DuckDuckGoClient.hpp"
 #include "ulwai/Utils.hpp"
 #include "ulwai/CurlRaii.hpp"
+#include "ulwai/Version.hpp"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <sstream>
@@ -101,7 +102,8 @@ std::string DuckDuckGoClient::chat(
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 20L);
     net::configureCurlCancellation(curl.get(), cancel_flag_);
-    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "ULWAI-AI-Agent/2.0");
+    std::string userAgent = "ULWAI-AI-Assistant/" + std::string(ulwai::getVersion());
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, userAgent.c_str());
 
     CURLcode res = curl_easy_perform(curl.get());
 

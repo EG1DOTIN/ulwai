@@ -418,49 +418,6 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
             background-color: #18181b;
         }
 
-        /* Top Bar Search Button & Filter Buttons */
-        QPushButton#searchBtn {
-            background-color: #242427;
-            color: #d4d4d8;
-            border: 1px solid #3f3f46;
-            border-radius: 6px;
-            padding: 0px;
-            margin: 0px;
-            font-size: 13px;
-            font-weight: normal;
-            outline: none;
-        }
-        QPushButton#searchBtn:hover {
-            background-color: #333338;
-            border: 1px solid #10b981;
-            color: #ffffff;
-        }
-        QPushButton#searchBtn:pressed {
-            background-color: #10b981;
-            color: #ffffff;
-        }
-        QPushButton#searchFilterBtn {
-            background-color: #202023;
-            color: #a1a1aa;
-            border: 1px solid #38383e;
-            border-radius: 6px;
-            padding: 0px;
-            margin: 0px;
-            font-size: 11px;
-            font-weight: 700;
-            outline: none;
-        }
-        QPushButton#searchFilterBtn:hover {
-            background-color: #2d2d33;
-            color: #ffffff;
-            border: 1px solid #52525b;
-        }
-        QPushButton#searchFilterBtn:checked {
-            background-color: #064e3b;
-            color: #34d399;
-            border: 1px solid #10b981;
-        }
-
         /* Action Buttons (Import / Export / Zoom) */
         QPushButton#actionBtn {
             background-color: #2d3139;

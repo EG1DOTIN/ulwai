@@ -3,7 +3,7 @@
  * @brief Primary Desktop GUI Application Window, Layouts & Async Worker Thread.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   Implements the core desktop user interface for ULWAI (`ulwai` and `ulw-ai-agent`).
+ *   Implements the core desktop user interface for ULWAI (`ulwai` and `ulw-ai-assistant`).
  *   Constructs the full visual layout including the conversation sidebar, chat view,
  *   engine/model pickers, prompt input box, and real-time status bar.
  *
@@ -148,18 +148,46 @@ void UpdateCheckWorker::run() {
     }
 }
 
+namespace {
+std::filesystem::path resolveResourcePath(const std::string& relativePath) {
+    if (std::filesystem::exists(relativePath)) {
+        return relativePath;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    std::vector<std::filesystem::path> candidates = {
+        std::filesystem::path(appDir.toStdString()) / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / "Resources" / relativePath,
+        std::filesystem::path(appDir.toStdString()) / ".." / "share" / "ulwai" / relativePath,
+    };
+    for (const auto& c : candidates) {
+        std::error_code ec;
+        if (std::filesystem::exists(c, ec) && !ec) {
+            return c;
+        }
+    }
+    return {};
+}
+} // namespace
+
 // ─── MainWindow ───────────────────────────────────────────────────────────────
 MainWindow::MainWindow(Config& config, ConversationManager& conversation, QWidget* parent)
     : QMainWindow(parent), config_(config), conversation_(conversation)
 {
     QString ver = QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size()));
-    setWindowTitle(QString::fromStdString(config_.app_name) + " v" + ver + " – Ultra-Lightweight AI Agent");
-    if (std::filesystem::exists("resources/icons/ulwai.ico")) {
-        setWindowIcon(QIcon("resources/icons/ulwai.ico"));
-    } else if (std::filesystem::exists("resources/icons/ulwai-icon-128.png")) {
-        setWindowIcon(QIcon("resources/icons/ulwai-icon-128.png"));
+    setWindowTitle(QString::fromStdString(config_.app_name) + " v" + ver + " – Ultra-Lightweight AI Assistant");
+    if (auto iconPath = resolveResourcePath("resources/icons/ulwai.ico"); !iconPath.empty()) {
+        setWindowIcon(QIcon(QString::fromStdString(iconPath.string())));
+    } else if (auto pngPath = resolveResourcePath("resources/icons/ulwai-icon-128.png"); !pngPath.empty()) {
+        setWindowIcon(QIcon(QString::fromStdString(pngPath.string())));
     }
     resize(1000, 700);
+
+    zoomSaveTimer_ = new QTimer(this);
+    zoomSaveTimer_->setSingleShot(true);
+    connect(zoomSaveTimer_, &QTimer::timeout, this, [this]() {
+        (void)config_.save();
+    });
 
     setupUi();
     chatView_->setSortLatestFirst(config_.chat_sort_latest_first);
@@ -239,6 +267,9 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         promptInput_->setFont(inputFont);
     }
 
+    if (zoomSaveTimer_) {
+        zoomSaveTimer_->start(500);
+    }
     statusBar()->showMessage(QString("Zoom: %1px (Ctrl+Scroll or Ctrl++/Ctrl- to adjust)").arg(clamped), 1500);
 }
 
@@ -258,22 +289,24 @@ void MainWindow::setupUi() {
     auto* logoLabel = new QLabel(topBar_);
     logoLabel->setObjectName("topBarLogo");
     bool logoLoaded = false;
-    if (std::filesystem::exists("resources/icons/ulwai-logo.svg")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.svg");
-        if (!logoPix.isNull()) {
-            logoLabel->setPixmap(logoPix.scaledToHeight(44, Qt::SmoothTransformation));
-            logoLoaded = true;
-        }
-    }
-    if (!logoLoaded && std::filesystem::exists("resources/icons/ulwai-logo.png")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.png");
+    if (auto svgPath = resolveResourcePath("resources/icons/ulwai-logo.svg"); !svgPath.empty()) {
+        QPixmap logoPix(QString::fromStdString(svgPath.string()));
         if (!logoPix.isNull()) {
             logoLabel->setPixmap(logoPix.scaledToHeight(44, Qt::SmoothTransformation));
             logoLoaded = true;
         }
     }
     if (!logoLoaded) {
-        logoLabel->setText("<b>ULWAI</b> <span style='color:#10a37f;'>AI AGENT</span>");
+        if (auto pngPath = resolveResourcePath("resources/icons/ulwai-logo.png"); !pngPath.empty()) {
+            QPixmap logoPix(QString::fromStdString(pngPath.string()));
+            if (!logoPix.isNull()) {
+                logoLabel->setPixmap(logoPix.scaledToHeight(44, Qt::SmoothTransformation));
+                logoLoaded = true;
+            }
+        }
+    }
+    if (!logoLoaded) {
+        logoLabel->setText("<b>ULWAI</b> <span style='color:#10a37f;'>AI ASSISTANT</span>");
         logoLabel->setStyleSheet("font-size: 18px; font-weight: bold;");
     }
     topBarLayout_->addWidget(logoLabel);
@@ -282,7 +315,7 @@ void MainWindow::setupUi() {
 
     topBarLayout_->addWidget(new QLabel("Engine:", topBar_));
     engineSelector_ = new QComboBox(topBar_);
-    engineSelector_->setFocusPolicy(Qt::NoFocus);
+    engineSelector_->setAccessibleName("AI Engine Selector");
     engineSelector_->addItem("Pollinations (Free AI)", "pollinations");
     engineSelector_->addItem("DuckDuckGo (Facts)", "duckduckgo");
     engineSelector_->addItem("Ollama (Local)", "ollama");
@@ -299,9 +332,16 @@ void MainWindow::setupUi() {
     topBarLayout_->addSpacing(10);
     topBarLayout_->addWidget(new QLabel("Model:", topBar_));
     modelSelector_ = new QComboBox(topBar_);
-    modelSelector_->setFocusPolicy(Qt::NoFocus);
+    modelSelector_->setAccessibleName("AI Model Selector");
     modelSelector_->setMinimumWidth(160);
     connect(modelSelector_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onModelChanged);
+    connect(modelSelector_, &QComboBox::editTextChanged, this, [this](const QString& text) {
+        if (!modelSelector_->isEditable() || text.trimmed().isEmpty()) return;
+        const std::string modelName = text.trimmed().toStdString();
+        if (config_.default_engine == "openai") config_.openai.model = modelName;
+        else if (config_.default_engine == "ollama") config_.ollama.model = modelName;
+        if (zoomSaveTimer_) zoomSaveTimer_->start(500);
+    });
     topBarLayout_->addWidget(modelSelector_);
 
     // Search Box & Filters (just after Model input on top right)
@@ -326,7 +366,6 @@ void MainWindow::setupUi() {
     searchBtn_->setObjectName("searchBtn");
     searchBtn_->setFixedSize(28, 28);
     searchBtn_->setToolTip("Search chat titles (Enter)");
-    searchBtn_->setFocusPolicy(Qt::NoFocus);
     searchBtn_->setStyleSheet("QPushButton { background-color: #242427; color: #d4d4d8; border: 1px solid #3f3f46; border-radius: 6px; padding: 0px; font-size: 13px; } QPushButton:hover { background-color: #333338; border: 1px solid #10b981; }");
     connect(searchBtn_, &QPushButton::clicked, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchBtn_);
@@ -338,7 +377,6 @@ void MainWindow::setupUi() {
     searchCaseBtn_->setCheckable(true);
     searchCaseBtn_->setFixedSize(28, 28);
     searchCaseBtn_->setToolTip("Match Case (Case Sensitive)");
-    searchCaseBtn_->setFocusPolicy(Qt::NoFocus);
     searchCaseBtn_->setStyleSheet(filterBtnStyle);
     connect(searchCaseBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchCaseBtn_);
@@ -348,7 +386,6 @@ void MainWindow::setupUi() {
     searchWholeWordBtn_->setCheckable(true);
     searchWholeWordBtn_->setFixedSize(28, 28);
     searchWholeWordBtn_->setToolTip("Match Whole Word");
-    searchWholeWordBtn_->setFocusPolicy(Qt::NoFocus);
     searchWholeWordBtn_->setStyleSheet(filterBtnStyle);
     connect(searchWholeWordBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchWholeWordBtn_);
@@ -358,7 +395,6 @@ void MainWindow::setupUi() {
     searchRegexBtn_->setCheckable(true);
     searchRegexBtn_->setFixedSize(28, 28);
     searchRegexBtn_->setToolTip("Use Regular Expression");
-    searchRegexBtn_->setFocusPolicy(Qt::NoFocus);
     searchRegexBtn_->setStyleSheet(filterBtnStyle);
     connect(searchRegexBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchRegexBtn_);
@@ -380,8 +416,7 @@ void MainWindow::setupUi() {
 
     aboutBtn_ = new QPushButton("About", topBar_);
     aboutBtn_->setObjectName("aboutTopBtn");
-    aboutBtn_->setToolTip("About ULWAI AI Agent & EG1");
-    aboutBtn_->setFocusPolicy(Qt::NoFocus);
+    aboutBtn_->setToolTip("About ULWAI AI Assistant & EG1");
     aboutBtn_->setStyleSheet("QPushButton { background-color: #202024; color: #a1a1aa; border: 1px solid #383840; border-radius: 6px; padding: 3px 10px; font-size: 12px; font-weight: 500; } QPushButton:hover { background-color: #2d2d34; color: #ffffff; border: 1px solid #10a37f; }");
     connect(aboutBtn_, &QPushButton::clicked, this, &MainWindow::onAboutRequested);
     topBarLayout_->addWidget(aboutBtn_);
@@ -429,6 +464,34 @@ void MainWindow::setupUi() {
     connect(zoomResetAct, &QAction::triggered, this, [this]() { applyZoom(13, false); });
     addAction(zoomResetAct);
 
+    // Standard keyboard accessibility shortcuts
+    auto* newChatAct = new QAction(this);
+    newChatAct->setShortcut(QKeySequence::New);
+    connect(newChatAct, &QAction::triggered, this, &MainWindow::onNewChatRequested);
+    addAction(newChatAct);
+
+    auto* searchAct = new QAction(this);
+    searchAct->setShortcut(QKeySequence::Find);
+    connect(searchAct, &QAction::triggered, this, [this]() {
+        if (searchInput_) {
+            searchInput_->setFocus();
+            searchInput_->selectAll();
+        }
+    });
+    addAction(searchAct);
+
+    auto* settingsAct = new QAction(this);
+    settingsAct->setShortcut(QKeySequence::Preferences);
+    connect(settingsAct, &QAction::triggered, this, &MainWindow::onSettingsRequested);
+    addAction(settingsAct);
+
+    auto* stopAct = new QAction(this);
+    stopAct->setShortcut(QKeySequence(Qt::Key_Escape));
+    connect(stopAct, &QAction::triggered, this, [this]() {
+        if (isGenerating_) onStopClicked();
+    });
+    addAction(stopAct);
+
     // Bottom Input Box
     auto* inputContainer = new QWidget(chatContainer);
     inputContainer->setObjectName("inputContainer");
@@ -440,10 +503,7 @@ void MainWindow::setupUi() {
     auto* controlRow = new QHBoxLayout();
     modeChatRadio_ = new QRadioButton("Chat", inputContainer);
     modeCodeRadio_ = new QRadioButton("Code Mode (-c)", inputContainer);
-    modeShellRadio_ = new QRadioButton("Shell Agent (-s)", inputContainer);
-    modeChatRadio_->setFocusPolicy(Qt::NoFocus);
-    modeCodeRadio_->setFocusPolicy(Qt::NoFocus);
-    modeShellRadio_->setFocusPolicy(Qt::NoFocus);
+    modeShellRadio_ = new QRadioButton("Shell Mode (-s)", inputContainer);
     modeChatRadio_->setChecked(true);
 
     controlRow->addWidget(modeChatRadio_);
@@ -454,7 +514,6 @@ void MainWindow::setupUi() {
 
     auto* attachBtn = new QPushButton("📎 Attach File", inputContainer);
     attachBtn->setObjectName("iconBtn");
-    attachBtn->setFocusPolicy(Qt::NoFocus);
     connect(attachBtn, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
     controlRow->addWidget(attachBtn);
 
@@ -466,7 +525,6 @@ void MainWindow::setupUi() {
     removeAttachmentBtn_ = new QPushButton("✕", inputContainer);
     removeAttachmentBtn_->setObjectName("iconBtn");
     removeAttachmentBtn_->setFixedWidth(24);
-    removeAttachmentBtn_->setFocusPolicy(Qt::NoFocus);
     removeAttachmentBtn_->setVisible(false);
     connect(removeAttachmentBtn_, &QPushButton::clicked, this, &MainWindow::onRemoveAttachmentClicked);
     controlRow->addWidget(removeAttachmentBtn_);
@@ -486,14 +544,12 @@ void MainWindow::setupUi() {
     sendBtn_ = new QPushButton("Send", inputContainer);
     sendBtn_->setObjectName("sendBtn");
     sendBtn_->setFixedHeight(36);
-    sendBtn_->setFocusPolicy(Qt::NoFocus);
     connect(sendBtn_, &QPushButton::clicked, this, &MainWindow::onSendClicked);
     btnCol->addWidget(sendBtn_);
 
     stopBtn_ = new QPushButton("Stop", inputContainer);
     stopBtn_->setObjectName("stopBtn");
     stopBtn_->setFixedHeight(36);
-    stopBtn_->setFocusPolicy(Qt::NoFocus);
     stopBtn_->setVisible(false);
     connect(stopBtn_, &QPushButton::clicked, this, &MainWindow::onStopClicked);
     btnCol->addWidget(stopBtn_);
@@ -511,13 +567,13 @@ void MainWindow::setupUi() {
     splitter->setStretchFactor(1, 1);
     rootLayout->addWidget(splitter, 1);
 
-    statusBar()->showMessage(QString("ULWAI Agent v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. Max RAM budget: 100MB");
+    statusBar()->showMessage(QString("ULWAI Assistant v") + QString::fromUtf8(ulwai::getVersion().data(), static_cast<int>(ulwai::getVersion().size())) + " Ready. Max RAM budget: 100MB");
 }
 
-AgentMode MainWindow::getSelectedMode() const noexcept {
-    if (modeCodeRadio_->isChecked()) return AgentMode::Code;
-    if (modeShellRadio_->isChecked()) return AgentMode::Shell;
-    return AgentMode::Chat;
+AssistantMode MainWindow::getSelectedMode() const noexcept {
+    if (modeCodeRadio_->isChecked()) return AssistantMode::Code;
+    if (modeShellRadio_->isChecked()) return AssistantMode::Shell;
+    return AssistantMode::Chat;
 }
 
 void MainWindow::refreshActiveSessionView() {
@@ -538,8 +594,8 @@ void MainWindow::onSendClicked() {
         onRemoveAttachmentClicked();
     }
 
-    AgentMode mode = getSelectedMode();
-    bool isShell = (mode == AgentMode::Shell);
+    AssistantMode mode = getSelectedMode();
+    bool isShell = (mode == AssistantMode::Shell);
 
     conversation_.addMessage(Role::User, fullPrompt, isShell);
     promptInput_->clear();
@@ -554,9 +610,9 @@ void MainWindow::onSendClicked() {
     }
 
     std::string sys = config_.system_prompt;
-    if (mode == AgentMode::Shell) {
+    if (mode == AssistantMode::Shell) {
         sys = "You are a shell command expert. Respond with ONLY the single line raw shell command that fulfills the user request. No markdown fences, no explanations.";
-    } else if (mode == AgentMode::Code && sys.empty()) {
+    } else if (mode == AssistantMode::Code && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code formatted inside a markdown code block with the appropriate language identifier (e.g. ```python\n...\n```). Do not include conversational explanations or introductory text.";
     }
 
@@ -589,8 +645,8 @@ void MainWindow::onStopClicked() {
     stopBtn_->setVisible(false);
 
     if (!accumulatedStreamText_.empty()) {
-        bool isShell = (activeRequestMode_ == AgentMode::Shell);
-        bool isCode = (activeRequestMode_ == AgentMode::Code);
+        bool isShell = (activeRequestMode_ == AssistantMode::Shell);
+        bool isCode = (activeRequestMode_ == AssistantMode::Code);
         conversation_.addMessage(Role::Assistant, accumulatedStreamText_, isShell, "", isCode);
         chatView_->appendMessage(conversation_.currentSession().messages.back());
     }
@@ -617,8 +673,8 @@ void MainWindow::onWorkerFinished(const QString& fullText, const QString& error)
         response = accumulatedStreamText_;
     }
 
-    bool isShell = (activeRequestMode_ == AgentMode::Shell);
-    bool isCode = (activeRequestMode_ == AgentMode::Code);
+    bool isShell = (activeRequestMode_ == AssistantMode::Shell);
+    bool isCode = (activeRequestMode_ == AssistantMode::Code);
     conversation_.addMessage(Role::Assistant, response, isShell, "", isCode);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->refreshSessions();
@@ -654,6 +710,7 @@ void MainWindow::onEngineChanged(int /*index*/) {
     modelSelector_->clear();
 
     if (config_.default_engine == "pollinations") {
+        modelSelector_->setEditable(false);
         for (const auto& [id, label] : PollinationsClient::getAvailableModels()) {
             modelSelector_->addItem(QString::fromStdString(label), QString::fromStdString(id));
         }
@@ -661,12 +718,15 @@ void MainWindow::onEngineChanged(int /*index*/) {
         if (curIdx >= 0) modelSelector_->setCurrentIndex(curIdx);
         modelSelector_->setEnabled(true);
     } else if (config_.default_engine == "openai") {
+        modelSelector_->setEditable(true);
         modelSelector_->addItem(QString::fromStdString(config_.openai.model), QString::fromStdString(config_.openai.model));
         modelSelector_->setEnabled(true);
     } else if (config_.default_engine == "ollama") {
+        modelSelector_->setEditable(true);
         modelSelector_->addItem(QString::fromStdString(config_.ollama.model), QString::fromStdString(config_.ollama.model));
         modelSelector_->setEnabled(true);
     } else {
+        modelSelector_->setEditable(false);
         modelSelector_->addItem(QString::fromStdString(config_.resolveModel(config_.default_engine)), QString::fromStdString(config_.resolveModel(config_.default_engine)));
         modelSelector_->setEnabled(false);
     }
@@ -679,10 +739,19 @@ void MainWindow::onEngineChanged(int /*index*/) {
 }
 
 void MainWindow::onModelChanged(int /*index*/) {
-    if (config_.default_engine == "pollinations" && modelSelector_->currentIndex() >= 0) {
+    if (modelSelector_->currentIndex() < 0) return;
+    if (config_.default_engine == "pollinations") {
         config_.pollinations.model = modelSelector_->currentData().toString().toStdString();
         (void)config_.save();
         statusBar()->showMessage("Pollinations model set to: " + QString::fromStdString(config_.pollinations.model), 3000);
+    } else if (config_.default_engine == "openai") {
+        config_.openai.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("OpenAI model set to: " + QString::fromStdString(config_.openai.model), 3000);
+    } else if (config_.default_engine == "ollama") {
+        config_.ollama.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("Ollama model set to: " + QString::fromStdString(config_.ollama.model), 3000);
     }
 }
 
@@ -739,8 +808,9 @@ void MainWindow::onSettingsRequested() {
 
 void MainWindow::onAboutRequested() {
     QDialog aboutDialog(this);
-    aboutDialog.setWindowTitle("About ULWAI AI Agent");
-    aboutDialog.setFixedSize(580, 585);
+    aboutDialog.setWindowTitle("About ULWAI AI Assistant");
+    aboutDialog.setMinimumSize(480, 480);
+    aboutDialog.resize(580, 585);
     aboutDialog.setStyleSheet(
         "QDialog { background-color: #141417; color: #f4f4f5; font-family: system-ui, -apple-system, sans-serif; }"
         "a { color: #00ffb2; text-decoration: none; font-weight: 600; }"
@@ -755,24 +825,26 @@ void MainWindow::onAboutRequested() {
     auto* logoLbl = new QLabel(&aboutDialog);
     logoLbl->setAlignment(Qt::AlignCenter);
     bool logoLoaded = false;
-    if (std::filesystem::exists("resources/icons/ulwai-logo.svg")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.svg");
+    if (auto svgPath = resolveResourcePath("resources/icons/ulwai-logo.svg"); !svgPath.empty()) {
+        QPixmap logoPix(QString::fromStdString(svgPath.string()));
         if (!logoPix.isNull()) {
             logoLbl->setPixmap(logoPix.scaledToHeight(52, Qt::SmoothTransformation));
             logoLoaded = true;
         }
     }
-    if (!logoLoaded && std::filesystem::exists("resources/icons/ulwai-logo.png")) {
-        QPixmap logoPix("resources/icons/ulwai-logo.png");
-        if (!logoPix.isNull()) {
-            logoLbl->setPixmap(logoPix.scaledToHeight(52, Qt::SmoothTransformation));
-            logoLoaded = true;
+    if (!logoLoaded) {
+        if (auto pngPath = resolveResourcePath("resources/icons/ulwai-logo.png"); !pngPath.empty()) {
+            QPixmap logoPix(QString::fromStdString(pngPath.string()));
+            if (!logoPix.isNull()) {
+                logoLbl->setPixmap(logoPix.scaledToHeight(52, Qt::SmoothTransformation));
+                logoLoaded = true;
+            }
         }
     }
     if (logoLoaded) {
         layout->addWidget(logoLbl);
     } else {
-        auto* title = new QLabel("<b>ULWAI</b> <span style='color:#10a37f;'>AI AGENT</span>", &aboutDialog);
+        auto* title = new QLabel("<b>ULWAI</b> <span style='color:#10a37f;'>AI ASSISTANT</span>", &aboutDialog);
         title->setAlignment(Qt::AlignCenter);
         title->setStyleSheet("font-size: 24px; font-weight: bold; color: #ffffff;");
         layout->addWidget(title);
@@ -783,7 +855,7 @@ void MainWindow::onAboutRequested() {
     verLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(verLabel);
 
-    auto* desc = new QLabel("Ultra-Lightweight C++ AI Agent for Desktop & Terminal.<br>Engineered strictly for sub-100MB RAM with native C++20 performance.", &aboutDialog);
+    auto* desc = new QLabel("Ultra-Lightweight C++ AI Assistant for Desktop & Terminal.<br>Engineered strictly for sub-100MB RAM with native C++20 performance.", &aboutDialog);
     desc->setAlignment(Qt::AlignCenter);
     desc->setWordWrap(true);
     desc->setStyleSheet("color: #a1a1aa; font-size: 14px; line-height: 1.5;");
@@ -971,7 +1043,7 @@ void MainWindow::showUpdateNotification(const std::string& latestVer, const std:
         updateBannerBtn_->setCursor(Qt::PointingHandCursor);
         updateBannerBtn_->setFocusPolicy(Qt::NoFocus);
         updateBannerBtn_->setText("Update v" + QString::fromStdString(latestVer) + " Available");
-        updateBannerBtn_->setToolTip("A new version of ULWAI AI Agent is available! Click to download from GitHub.");
+        updateBannerBtn_->setToolTip("A new version of ULWAI AI Assistant is available! Click to download from GitHub.");
         updateBannerBtn_->setStyleSheet(
             "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981); "
             "color: #ffffff; font-weight: bold; font-size: 12px; border-radius: 6px; padding: 4px 12px; border: 1px solid #34d399; } "

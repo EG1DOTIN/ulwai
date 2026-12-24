@@ -1,9 +1,9 @@
 /**
  * @file main.cpp
- * @brief Unified Dual-Mode Entry Point for ULWAI AI Agent.
+ * @brief Unified Dual-Mode Entry Point for ULWAI AI Assistant.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   This is the primary binary entry point for the standard `ulwai` and `ulw-ai-agent` executables.
+ *   This is the primary binary entry point for the standard `ulwai` and `ulw-ai-assistant` executables.
  *   It provides automatic dual-mode execution (Desktop GUI vs. Terminal CLI) based on command-line
  *   flags, environment capabilities, and display availability:
  *

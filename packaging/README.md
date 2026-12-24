@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Multi-Platform Portable Packaging Hub
+# ULWAI AI Assistant — Multi-Platform Portable Packaging Hub
 
 This directory contains the complete source code, toolchains, build scripts, and documentation for creating **100% portable, self-contained setups** for **Linux**, **Windows**, and **macOS** that can run from anywhere without complex installations or missing dependencies.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ULWAI AI Agent - Portable AppRun Launcher
+# ULWAI AI Assistant - Portable AppRun Launcher
 # Configures isolated runtime paths for bundled Qt6 libraries and plugins.
 # ==============================================================================
 
@@ -27,8 +27,8 @@ INVOKED_NAME="$(basename "${0}")"
 
 if [ "${INVOKED_NAME}" = "ulwai-cli" ]; then
     exec "${HERE}/usr/bin/ulwai-cli" "$@"
-elif [ "$1" = "--cli" ]; then
-    exec "${HERE}/usr/bin/ulw-ai-agent" "$@"
+elif [ "${1:-}" = "--cli" ]; then
+    exec "${HERE}/usr/bin/ulwai" "$@"
 else
-    exec "${HERE}/usr/bin/ulw-ai-agent" "$@"
+    exec "${HERE}/usr/bin/ulwai" "$@"
 fi

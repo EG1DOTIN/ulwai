@@ -13,7 +13,7 @@ fi
 VERSION=$(tr -d '\r\n' < "${ROOT_DIR}/VERSION" 2>/dev/null || echo "2.0.0")
 
 echo "=================================================="
-echo " Running ULWAI AI Agent v${VERSION} Test Suite"
+echo " Running ULWAI AI Assistant v${VERSION} Test Suite"
 echo "=================================================="
 
 ctest --test-dir "${BUILD_DIR}" --output-on-failure

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ULWAI AI Agent - Linux Portable AppImage & Tarball Build Script
+# ULWAI AI Assistant - Linux Portable AppImage & Tarball Build Script
 # Creates a 100% self-contained portable AppImage that runs on any Linux distro.
 # ==============================================================================
 
@@ -19,7 +19,7 @@ else
 fi
 
 echo "================================================================="
-echo " Packaging ULWAI AI Agent v${VERSION} (Linux Portable AppImage)"
+echo " Packaging ULWAI AI Assistant v${VERSION} (Linux Portable AppImage)"
 echo "================================================================="
 
 # 2. Ensure CMake Project is Compiled in Release Mode
@@ -47,7 +47,7 @@ mkdir -p "${DIST_DIR}"
 
 # 4. Copy Executables & Resources
 echo "[3/6] Copying binaries and brand assets..."
-cp "${ROOT_DIR}/build/ulw-ai-agent" "${APPDIR}/usr/bin/"
+cp "${ROOT_DIR}/build/ulw-ai-assistant" "${APPDIR}/usr/bin/"
 cp "${ROOT_DIR}/build/ulwai" "${APPDIR}/usr/bin/"
 cp "${ROOT_DIR}/build/ulwai-cli" "${APPDIR}/usr/bin/"
 chmod +x "${APPDIR}/usr/bin/"*
@@ -101,7 +101,7 @@ fi
 
 # Copy all dependent libraries (excluding basic glibc to prevent host glibc collision)
 echo "  -> Resolving dynamic linker dependencies..."
-TARGET_BINARIES=("${APPDIR}/usr/bin/ulw-ai-agent" "${APPDIR}/usr/plugins/platforms/"*.so)
+TARGET_BINARIES=("${APPDIR}/usr/bin/ulwai" "${APPDIR}/usr/plugins/platforms/"*.so)
 COLLECTED_LIBS=()
 
 for bin in "${TARGET_BINARIES[@]}"; do
@@ -174,10 +174,10 @@ export LD_LIBRARY_PATH="${SCRIPT_DIR}/lib:${LD_LIBRARY_PATH:-}"
 export QT_PLUGIN_PATH="${SCRIPT_DIR}/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="${SCRIPT_DIR}/plugins/platforms"
 
-if [ "$1" = "--cli" ]; then
+if [ "${1:-}" = "--cli" ] || [ "${1:-}" = "-c" ] || [ "${1:-}" = "-s" ] || [ "${1:-}" = "-m" ] || [ "${1:-}" = "-f" ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ "${1:-}" = "-v" ] || [ "${1:-}" = "--version" ]; then
     exec "${SCRIPT_DIR}/bin/ulwai-cli" "$@"
 else
-    exec "${SCRIPT_DIR}/bin/ulw-ai-agent" "$@"
+    exec "${SCRIPT_DIR}/bin/ulwai" "$@"
 fi
 EOF
 chmod +x "${PORTABLE_STAGE}/run.sh"

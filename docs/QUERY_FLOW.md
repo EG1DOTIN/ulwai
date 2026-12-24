@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Query Flow & Streaming Architecture
+# ULWAI AI Assistant — Query Flow & Streaming Architecture
 
 > **Complete architectural execution flows for UI background threads, CLI token streaming, and safe shell execution.**
 
@@ -73,7 +73,7 @@ sequenceDiagram
 
 ---
 
-## 3. Shell Command Agent Mode (`-s`) Safety Flow
+## 3. Shell Command Mode (`-s`) Safety Flow
 
 When operating in **Shell Mode** (`-s` or `--shell`), ULWAI guarantees that **no command runs without explicit interactive user approval**.
 

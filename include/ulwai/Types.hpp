@@ -68,7 +68,7 @@ struct ChatSession {
 using StreamCallback = std::function<void(std::string_view token)>;
 using CompletionCallback = std::function<void(const std::string& full_text, const std::string& error)>;
 
-enum class AgentMode {
+enum class AssistantMode {
     Chat,
     Code,
     Shell

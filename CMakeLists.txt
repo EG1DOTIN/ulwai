@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Project Name is configurable (ulw-ai-agent by default)
-set(ULWAI_PROJECT_NAME "ulw-ai-agent" CACHE STRING "Configurable project and binary name")
+# Project Name is configurable (ulw-ai-assistant by default; ulwai is the canonical binary)
+set(ULWAI_PROJECT_NAME "ulw-ai-assistant" CACHE STRING "Configurable project and binary name")
 
 # Single source of truth for versioning: VERSION file
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
@@ -14,7 +14,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 
 project(${ULWAI_PROJECT_NAME}
     VERSION ${ULWAI_VERSION}
-    DESCRIPTION "Ultra-Lightweight C++ AI Agent (Terminal & Desktop UI under 100MB RAM)"
+    DESCRIPTION "Ultra-Lightweight C++ AI Assistant (Terminal & Desktop UI under 100MB RAM)"
     LANGUAGES C CXX
 )
 
@@ -207,7 +207,7 @@ if(GUI_AVAILABLE)
     target_compile_definitions(ulwai_gui PUBLIC ULWAI_ENABLE_GUI)
 endif()
 
-# Main executable: ulw-ai-agent
+# Secondary executable: ulw-ai-assistant
 add_executable(${ULWAI_PROJECT_NAME} src/main.cpp)
 
 if(GUI_AVAILABLE)
@@ -215,7 +215,7 @@ if(GUI_AVAILABLE)
     if(APPLE)
         set_target_properties(${ULWAI_PROJECT_NAME} PROPERTIES
             MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_BUNDLE_NAME "ULWAI AI Agent"
+            MACOSX_BUNDLE_BUNDLE_NAME "ULWAI AI Assistant"
             MACOSX_BUNDLE_GUI_IDENTIFIER "in.eg1.ulwai"
             MACOSX_BUNDLE_BUNDLE_VERSION "${ULWAI_VERSION}"
             MACOSX_BUNDLE_SHORT_VERSION_STRING "${ULWAI_VERSION}"

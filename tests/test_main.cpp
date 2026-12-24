@@ -406,25 +406,25 @@ void testUtilsEdgeCases() {
 
     // 14. Title Search and Filtering Edge Cases (matchesTitle)
     ulwai::TitleSearchOptions defaultOpts{};
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "", defaultOpts)); // Empty query matches all
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "ulwai", defaultOpts)); // Case-insensitive
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "ai", defaultOpts));
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "agent", defaultOpts));
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "python", defaultOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "", defaultOpts)); // Empty query matches all
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "ulwai", defaultOpts)); // Case-insensitive
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "ai", defaultOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "assistant", defaultOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "python", defaultOpts));
     CHECK(!ulwai::utils::matchesTitle("", "ulwai", defaultOpts)); // Empty title never matches non-empty query
 
     // Case-sensitive search
     ulwai::TitleSearchOptions caseOpts{};
     caseOpts.case_sensitive = true;
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "ULWAI", caseOpts));
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "AI", caseOpts));
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "ulwai", caseOpts));
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "ai", caseOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "ULWAI", caseOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "AI", caseOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "ulwai", caseOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "ai", caseOpts));
 
     // Match whole word
     ulwai::TitleSearchOptions wordOpts{};
     wordOpts.match_whole_word = true;
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "AI", wordOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "AI", wordOpts));
     CHECK(ulwai::utils::matchesTitle("The AI revolution", "AI", wordOpts));
     CHECK(!ulwai::utils::matchesTitle("PAID IN FULL", "AI", wordOpts)); // "AI" inside "PAID"
     CHECK(!ulwai::utils::matchesTitle("AIRPLANE MODE", "AI", wordOpts)); // "AI" inside "AIRPLANE"
@@ -435,17 +435,17 @@ void testUtilsEdgeCases() {
     ulwai::TitleSearchOptions wordCaseOpts{};
     wordCaseOpts.match_whole_word = true;
     wordCaseOpts.case_sensitive = true;
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "AI", wordCaseOpts));
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "ai", wordCaseOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "AI", wordCaseOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "ai", wordCaseOpts));
 
     // Regex search
     ulwai::TitleSearchOptions regexOpts{};
     regexOpts.use_regex = true;
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "^ULWAI.*", regexOpts));
-    CHECK(ulwai::utils::matchesTitle("ULWAI AI Agent", "Agent$", regexOpts));
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "^Agent.*", regexOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "^ULWAI.*", regexOpts));
+    CHECK(ulwai::utils::matchesTitle("ULWAI AI Assistant", "Assistant$", regexOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "^Assistant.*", regexOpts));
     // Invalid regex pattern must safely return false without throwing or crashing
-    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Agent", "[unclosed_regex_pattern", regexOpts));
+    CHECK(!ulwai::utils::matchesTitle("ULWAI AI Assistant", "[unclosed_regex_pattern", regexOpts));
 
     // Unicode / Devanagari titles
     CHECK(ulwai::utils::matchesTitle("नमस्ते दुनिया ULWAI", "दुनिया", defaultOpts));
@@ -465,7 +465,7 @@ void testConfigEdgeCases() {
     std::cout << "[RUN] Testing Config Edge Cases..." << std::endl;
 
     ulwai::Config cfg;
-    CHECK(cfg.app_name == "ulw-ai-agent");
+    CHECK(cfg.app_name == "ulw-ai-assistant");
     CHECK(cfg.chat_sort_latest_first == false); // Default: Chronological order (like ChatGPT / Gemini)
     // Default should now be pollinations
     CHECK(cfg.default_engine == "pollinations");
@@ -722,6 +722,19 @@ void testConversationManagerEdgeCases() {
     CHECK(loaderMgr.importConversationsJson("[]") == 0);
     CHECK(loaderMgr.importConversationsJson("[{\"id\": \"empty_no_messages\"}]") == 0);
 
+    // 13. Rename session (active & inactive)
+    loaderMgr.newSession("Old Name");
+    CHECK(loaderMgr.saveCurrentSession());
+    std::string renameActiveId = loaderMgr.currentSession().id;
+    CHECK(loaderMgr.renameSession(renameActiveId, "Renamed Active"));
+    CHECK(loaderMgr.currentSession().title == "Renamed Active");
+    loaderMgr.newSession("Another Chat");
+    CHECK(loaderMgr.saveCurrentSession());
+    CHECK(loaderMgr.renameSession(renameActiveId, "Renamed Inactive"));
+    CHECK(loaderMgr.loadSession(renameActiveId));
+    CHECK(loaderMgr.currentSession().title == "Renamed Inactive");
+    CHECK(!loaderMgr.renameSession("../../evil", "Bad"));
+
     // Clean up specific test-created sessions only
     CHECK(loaderMgr.deleteSession(currentId));
     CHECK(loaderMgr.deleteSession("import_chatgpt_sample_01"));
@@ -845,10 +858,10 @@ void testPlatformAndFileEdgeCases() {
     std::filesystem::create_directories(tempScratch.parent_path());
     {
         std::ofstream out(tempScratch);
-        out << "Line 1: Ultra-lightweight AI agent\nLine 2: C++20 standard\nLine 3: sub-100MB RAM\n";
+        out << "Line 1: Ultra-lightweight AI assistant\nLine 2: C++20 standard\nLine 3: sub-100MB RAM\n";
     }
     std::string readBack = ulwai::utils::readFileContents(tempScratch);
-    CHECK(readBack.find("Line 1: Ultra-lightweight AI agent") != std::string::npos);
+    CHECK(readBack.find("Line 1: Ultra-lightweight AI assistant") != std::string::npos);
     CHECK(readBack.find("sub-100MB RAM") != std::string::npos);
 
     // 3. Command Execution & Output Capture
@@ -999,7 +1012,7 @@ void testLoggingAndCrashHandling() {
 int main() {
     ScopedTestConfigDir isolatedConfig;
     std::cout << "=================================================" << std::endl;
-    std::cout << "Running ULWAI AI Agent Comprehensive Test Suite  " << std::endl;
+    std::cout << "Running ULWAI AI Assistant Comprehensive Test Suite  " << std::endl;
     std::cout << "Isolated config dir: " << isolatedConfig.dir.string() << std::endl;
     std::cout << "=================================================" << std::endl;
 

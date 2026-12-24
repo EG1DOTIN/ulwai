@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ULWAI AI Agent - macOS Portable Packaging Script (.app & .dmg)
+# ULWAI AI Assistant - macOS Portable Packaging Script (.app & .dmg)
 # Builds native macOS application bundle and standalone disk image (.dmg).
 # ==============================================================================
 
@@ -18,7 +18,7 @@ else
 fi
 
 echo "================================================================="
-echo " Packaging ULWAI AI Agent v${VERSION} for macOS (.app & .dmg)"
+echo " Packaging ULWAI AI Assistant v${VERSION} for macOS (.app & .dmg)"
 echo "================================================================="
 
 mkdir -p "${DIST_DIR}"
@@ -76,7 +76,7 @@ cmake --build "${BUILD_DIR}" --config Release -j"$(sysctl -n hw.ncpu 2>/dev/null
 
 # 4. Deploy Qt Frameworks via macdeployqt & Generate .dmg
 echo "[3/4] Deploying Qt frameworks and creating DMG..."
-APP_BUNDLE="${BUILD_DIR}/ulw-ai-agent.app"
+APP_BUNDLE="${BUILD_DIR}/ulw-ai-assistant.app"
 
 # Copy icon and resources into bundle if not placed by CMake
 if [ -d "${APP_BUNDLE}" ]; then

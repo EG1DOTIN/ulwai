@@ -1,9 +1,9 @@
 /**
  * @file CliRunner.cpp
- * @brief Terminal Command-Line Interface, REPL, and Shell Agent Execution.
+ * @brief Terminal Command-Line Interface, REPL, and Shell Mode Execution.
  *
  * PURPOSE & ARCHITECTURAL ROLE:
- *   Manages all terminal interactions for `ulwai`, `ulw-ai-agent`, and `ulwai-cli`.
+ *   Manages all terminal interactions for `ulwai`, `ulw-ai-assistant`, and `ulwai-cli`.
  *   Provides sub-second, zero-Qt command line execution, including one-shot queries,
  *   code extraction, safe interactive shell command execution, file context ingestion,
  *   and full interactive multi-turn REPL sessions.
@@ -14,7 +14,7 @@
  *   2. Code-Only Mode (`-c`, `--code`):
  *      - Pre-conditions the system prompt and filters output to emit raw, executable code
  *        without chatty narrative or markdown boilerplate.
- *   3. Shell Agent Mode (`-s`, `--shell`):
+ *   3. Shell Mode (`-s`, `--shell`):
  *      - Instructs the AI model to generate a precise shell command for the user's intent.
  *      - Parses and displays the proposed command in bright ANSI cyan.
  *      - Pauses for explicit user confirmation (`[y/N]`).
@@ -42,19 +42,19 @@ CliRunner::CliRunner(Config& config, ConversationManager& conversation)
 }
 
 void CliRunner::printVersion() const {
-    std::cout << config_.app_name << " v" << ulwai::getVersion() << " (C++20 Ultra-Lightweight AI Agent)\n";
+    std::cout << config_.app_name << " v" << ulwai::getVersion() << " (C++20 Ultra-Lightweight AI Assistant)\n";
 }
 
 void CliRunner::printHelp() const {
-    std::cout << "\033[1;36mulwai / " << config_.app_name << " v" << ulwai::getVersion() << "\033[0m – Ultra-Lightweight AI Agent (CLI & Desktop UI)\n\n"
+    std::cout << "\033[1;36mulwai / " << config_.app_name << " v" << ulwai::getVersion() << "\033[0m – Ultra-Lightweight AI Assistant (CLI & Desktop UI)\n\n"
               << "\033[1mUSAGE:\033[0m\n"
-              << "  ulwai [OPTIONS] [\"prompt\"]          (or ulw-ai-agent / ulwai-cli)\n"
+              << "  ulwai [OPTIONS] [\"prompt\"]          (or ulw-ai-assistant / ulwai-cli)\n"
               << "  ulwai --gui                         Launch Desktop Chat Interface\n"
               << "  ulwai --cli                         Launch Interactive Terminal Chat REPL\n\n"
               << "\033[1mOPTIONS:\033[0m\n"
               << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface)\n"
               << "  --model <name>        Model name (for pollinations: openai, openai-fast, gpt-oss)\n"
-              << "  -s, --shell           Shell agent mode: generates command and prompts to execute\n"
+              << "  -s, --shell           Shell mode: generates command and prompts to execute\n"
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
               << "  -f <file>             Attach file content as context with your query\n"
               << "  --system <prompt>     Custom system prompt / instructions\n"

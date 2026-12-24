@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ULWAI AI Agent - Cross-Platform Build & Test Orchestrator
+ULWAI AI Assistant - Cross-Platform Build & Test Orchestrator
 Platform-independent Python build script for Linux, Windows, and macOS.
 """
 
@@ -19,7 +19,7 @@ def run_command(cmd, cwd=None):
         sys.exit(result.returncode)
 
 def main():
-    parser = argparse.ArgumentParser(description="Build and test ULWAI AI Agent")
+    parser = argparse.ArgumentParser(description="Build and test ULWAI AI Assistant")
     parser.add_argument("--build-type", default="Release", choices=["Release", "Debug"], help="Build configuration")
     parser.add_argument("--no-gui", action="store_true", help="Build terminal CLI only (skip GUI)")
     parser.add_argument("--skip-tests", action="store_true", help="Skip running test suite after build")
@@ -33,7 +33,7 @@ def main():
     version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "2.0.0"
 
     print("==================================================")
-    print(f" ULWAI AI Agent v{version} - Native C++20 Build System")
+    print(f" ULWAI AI Assistant v{version} - Native C++20 Build System")
     print(f" Platform : {sys.platform}")
     print(f" Root     : {project_root}")
     print(f" Config   : {args.build_type}")
@@ -79,8 +79,8 @@ def main():
         run_command(test_cmd)
 
     print("\n==================================================")
-    print(f">>> SUCCESS: ULWAI AI Agent v{version} build complete! <<<")
-    print(f" Executable: {build_dir / 'ulw-ai-agent'}")
+    print(f">>> SUCCESS: ULWAI AI Assistant v{version} build complete! <<<")
+    print(f" Executable: {build_dir / 'ulwai'}")
     print("==================================================")
 
 if __name__ == "__main__":

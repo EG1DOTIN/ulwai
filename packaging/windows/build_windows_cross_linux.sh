@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ULWAI AI Agent - Windows Cross-Compilation Script (Run from Linux)
+# ULWAI AI Assistant - Windows Cross-Compilation Script (Run from Linux)
 # Uses 100% free & open-source MinGW-w64 (x86_64-w64-mingw32-g++).
 # ==============================================================================
 
@@ -22,7 +22,7 @@ if ! command -v x86_64-w64-mingw32-g++ &>/dev/null; then
     echo "      sudo apt update && sudo apt install -y mingw-w64 g++-mingw-w64-x86-64"
     echo ""
     echo "[*] For full automated builds (Desktop GUI + CLI + Installer), use the"
-    echo "    included GitHub Actions workflow (.github/workflows/portable-builds.yml)"
+    echo "    included GitHub Actions workflow (.github/workflows/ci.yml)"
     echo "    or run 'packaging/windows/build_windows_mingw.bat' on a Windows machine."
     exit 1
 fi

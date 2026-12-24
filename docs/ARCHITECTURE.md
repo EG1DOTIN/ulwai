@@ -1,6 +1,6 @@
-# ULWAI AI Agent — Architecture & Design
+# ULWAI AI Assistant — Architecture & Design
 
-> **High-performance, ultra-lightweight, dual-mode (Desktop UI & Terminal CLI) AI Agent in modern C++20.**
+> **High-performance, ultra-lightweight, dual-mode (Desktop UI & Terminal CLI) AI Assistant in modern C++20.**
 
 ULWAI is engineered from the ground up to achieve a fast, delightful conversational experience comparable to ChatGPT or LibreChat while strictly respecting an ultra-low memory budget (**< 100 MB RAM** peak with full graphical desktop UI).
 
@@ -11,7 +11,7 @@ ULWAI is engineered from the ground up to achieve a fast, delightful conversatio
 ```mermaid
 flowchart TD
     subgraph EntryPoint ["Binary Entry Points"]
-        Main["src/main.cpp (Dual-Mode: ulwai / ulw-ai-agent)"]
+        Main["src/main.cpp (Dual-Mode: ulwai / ulw-ai-assistant)"]
         MainCLI["src/main_cli.cpp (Standalone: ulwai-cli)"]
     end
 
@@ -133,7 +133,7 @@ The top bar features an integrated, real-time title search engine with instant f
 ├── docs/                       # Complete architectural and user documentation
 │   ├── ARCHITECTURE.md         # Architecture diagrams, memory model, storage schema
 │   ├── ENGINE_GUIDE.md         # Guide to all 7 supported AI engines & developer guide
-│   ├── QUERY_FLOW.md           # Sequence diagrams for streaming and shell agent execution
+│   ├── QUERY_FLOW.md           # Sequence diagrams for streaming and shell command execution
 │   └── TESTING_AND_CI.md       # Edge-case test catalog and CI pipeline specs
 ├── scripts/                    # Automation scripts
 │   ├── build.sh                # Standard Linux/macOS build script

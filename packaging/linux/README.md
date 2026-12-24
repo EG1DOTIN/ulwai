@@ -1,4 +1,4 @@
-# ULWAI AI Agent — Linux Portable Packaging Guide
+# ULWAI AI Assistant — Linux Portable Packaging Guide
 
 This directory contains the complete tooling and automation for building **100% self-contained portable AppImages** and **standalone tarballs** for Linux.
 
@@ -25,7 +25,7 @@ From the project root directory, simply run:
 ```
 
 ### Build Steps Performed Automatically:
-1. **Compilation:** Compiles all Release binaries (`ulw-ai-agent`, `ulwai`, `ulwai-cli`) using CMake with `-O3` optimization.
+1. **Compilation:** Compiles all Release binaries (`ulw-ai-assistant`, `ulwai`, `ulwai-cli`) using CMake with `-O3` optimization.
 2. **AppDir Staging:** Assembles the standard XDG AppDir layout (`usr/bin`, `usr/lib`, `usr/plugins`, desktop entry, and 512px icon).
 3. **Library Resolution:** Inspects dynamic dependencies via `ldd` and copies required Qt6 (`libQt6Widgets`, `libQt6Gui`, `libQt6Core`), `libcurl`, `libssl`, and `libcrypto` libraries into the bundle, while excluding host glibc to prevent version collisions.
 4. **Qt Plugin Deployment:** Bundles `platforms/libqxcb.so`, `wayland` integration, TLS network backends, and image format handlers.

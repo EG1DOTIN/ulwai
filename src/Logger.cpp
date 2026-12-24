@@ -199,7 +199,7 @@ void initLogging(const std::filesystem::path& logDir) {
     if (g_logFile.is_open()) {
         g_logFile << "\n"
                   << "=================================================================\n"
-                  << "  ULWAI AI Agent Logging Initialized: " << getTimestampWithMillis() << "\n"
+                  << "  ULWAI AI Assistant Logging Initialized: " << getTimestampWithMillis() << "\n"
                   << "  Log File: " << g_appLogPath.string() << "\n"
                   << "=================================================================\n";
         g_logFile.flush();

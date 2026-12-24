@@ -9,7 +9,7 @@
  *   completely free tier models like `meta-llama/llama-3.1-8b-instruct:free`.
  *
  * IMPLEMENTATION DETAILS:
- *   - Attaches OpenRouter-specific ranking headers: `HTTP-Referer` and `X-Title: ULWAI AI Agent`.
+ *   - Attaches OpenRouter-specific ranking headers: `HTTP-Referer` and `X-Title: ULWAI AI Assistant`.
  *   - Parses standard SSE streaming responses (`openRouterStreamCallback`).
  *   - Fallback error extraction with clean user messaging when quotas or invalid keys are detected.
  */
@@ -35,7 +35,7 @@ OpenRouterClient::OpenRouterClient(std::string api_key,
     if (!referer.empty()) {
         headers.push_back("HTTP-Referer: " + referer);
     }
-    headers.push_back("X-Title: ULWAI-AI-Agent");
+    headers.push_back("X-Title: ULWAI-AI-Assistant");
     setExtraHeaders(std::move(headers));
     setErrorPrefix("OpenRouter Error: ");
     setRequireApiKey(true, "OpenRouter API Key required. Set it in Settings or via --api-key");

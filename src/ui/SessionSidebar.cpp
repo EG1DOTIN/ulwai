@@ -26,6 +26,7 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QScrollBar>
 #include <regex>
 
@@ -48,14 +49,12 @@ void SessionSidebar::setupUi() {
 
     newChatBtn_ = new QPushButton("＋  New Chat", this);
     newChatBtn_->setObjectName("newChatBtn");
-    newChatBtn_->setFocusPolicy(Qt::NoFocus);
     connect(newChatBtn_, &QPushButton::clicked, this, &SessionSidebar::onNewChatClicked);
     layout->addWidget(newChatBtn_);
 
     sessionList_ = new QListWidget(this);
     sessionList_->setObjectName("sessionList");
     sessionList_->setContextMenuPolicy(Qt::CustomContextMenu);
-    sessionList_->setFocusPolicy(Qt::NoFocus);
     sessionList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     sessionList_->setTextElideMode(Qt::ElideRight);
     sessionList_->setWordWrap(false);
@@ -72,13 +71,11 @@ void SessionSidebar::setupUi() {
 
     settingsBtn_ = new QPushButton("⚙ Settings", this);
     settingsBtn_->setObjectName("iconBtn");
-    settingsBtn_->setFocusPolicy(Qt::NoFocus);
     connect(settingsBtn_, &QPushButton::clicked, this, &SessionSidebar::settingsRequested);
     bottomLayout->addWidget(settingsBtn_);
 
     exportBtn_ = new QPushButton("⤓ Export", this);
     exportBtn_->setObjectName("iconBtn");
-    exportBtn_->setFocusPolicy(Qt::NoFocus);
     connect(exportBtn_, &QPushButton::clicked, this, &SessionSidebar::exportRequested);
     bottomLayout->addWidget(exportBtn_);
 
@@ -192,15 +189,34 @@ void SessionSidebar::showContextMenu(const QPoint& pos) {
     if (!item) return;
 
     QString sessionId = item->data(Qt::UserRole).toString();
+    QString currentTitle = item->text();
 
     QMenu menu(this);
+    QAction* renameAct = menu.addAction("Rename Chat");
     QAction* deleteAct = menu.addAction("Delete Chat");
 
     QAction* selected = menu.exec(sessionList_->mapToGlobal(pos));
-    if (selected == deleteAct) {
-        (void)conversation_.deleteSession(sessionId.toStdString());
+    if (selected == renameAct) {
+        bool ok = false;
+        QString newTitle = QInputDialog::getText(this, "Rename Conversation", "New title:",
+                                                 QLineEdit::Normal, currentTitle, &ok).trimmed();
+        if (ok && !newTitle.isEmpty() && newTitle != currentTitle) {
+            const std::string targetId = sessionId.toStdString();
+            const std::string activeId = conversation_.currentSession().id;
+            (void)conversation_.renameSession(targetId, newTitle.toStdString());
+            refreshSessions();
+            selectSession(activeId);
+        }
+    } else if (selected == deleteAct) {
+        const std::string targetId = sessionId.toStdString();
+        const bool wasActive = (targetId == conversation_.currentSession().id);
+        (void)conversation_.deleteSession(targetId);
         refreshSessions();
-        emit newChatRequested();
+        if (wasActive) {
+            emit newChatRequested();
+        } else {
+            selectSession(conversation_.currentSession().id);
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-# ULWAI AI Agent — macOS Packaging Guide (.app & .dmg)
+# ULWAI AI Assistant — macOS Packaging Guide (.app & .dmg)
 
 This directory contains the automation, scripts, and documentation for building native **macOS Application Bundles (`.app`)** and **drag-and-drop Disk Images (`.dmg`)**.
 
@@ -25,7 +25,7 @@ ULWAI.app/
 └── Contents/
     ├── Info.plist               # App metadata, bundle ID, retina display flags
     ├── MacOS/
-    │   └── ulw-ai-agent         # Native compiled Mach-O binary
+    │   └── ulw-ai-assistant         # Native compiled Mach-O binary
     ├── Resources/
     │   ├── ulwai.icns           # High-resolution Apple ICNS icon
     │   └── resources/           # App brand logos and graphics
@@ -55,7 +55,7 @@ From the project root on any Mac (Apple Silicon M1/M2/M3 or Intel):
    ./packaging/macos/build_macos.sh
    ```
 3. The script will:
-   - Compile `ulw-ai-agent` and `ulwai-cli` with Apple Clang (`-O3`).
+   - Compile `ulw-ai-assistant` and `ulwai-cli` with Apple Clang (`-O3`).
    - Generate `ulwai.icns` using Apple's native `iconutil`.
    - Run Qt's `macdeployqt` to bundle all Cocoa plugins and frameworks.
    - Package `packaging/dist/ULWAI-v2.0.0-macos.dmg`.
