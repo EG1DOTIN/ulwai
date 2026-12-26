@@ -1598,6 +1598,70 @@ const LocalTaskSpec* findLocalTaskSpec(LocalTaskId id) noexcept {
     return nullptr;
 }
 
+const std::vector<AiShellTaskSpec>& getAiShellTasks() {
+    static const std::vector<AiShellTaskSpec> kShellTasks = {
+        // 1. Apps & Desktop
+        {"Apps & Desktop", "Open Installed App...", "open installed application: ", "gtk-launch / open -a / start", true, false},
+        {"Apps & Desktop", "List Installed Apps", "list installed desktop applications", "Desktop apps catalog", false, false},
+        {"Apps & Desktop", "Find App / Binary Path...", "find where executable is installed: ", "which / command -v / where", true, false},
+        {"Apps & Desktop", "Close App Gracefully...", "close running application gracefully: ", "pkill -TERM / osascript / taskkill", true, false},
+        {"Apps & Desktop", "Open Folder in File Manager...", "open folder in file manager: ", "xdg-open / open / explorer", true, false},
+
+        // 2. Packages & Installs (Terminal only for elevated/interactive safety)
+        {"Packages & Installs", "Install Package...", "install package using official package manager: ", "apt / dnf / pacman / brew / winget", true, true},
+        {"Packages & Installs", "Remove Package...", "uninstall package using official package manager: ", "Opens in terminal for confirmation", true, true},
+        {"Packages & Installs", "Search Package...", "search available package: ", "apt search / brew search / winget search", true, true},
+        {"Packages & Installs", "Update System Packages", "update and upgrade all system packages", "Opens in terminal for progress & password", false, true},
+        {"Packages & Installs", "Clean Package Cache", "clean unused package cache safely", "apt autoremove / brew cleanup", false, true},
+
+        // 3. Downloads & Transfers
+        {"Downloads & Transfers", "Download File (URL)...", "download file from URL to current folder: ", "curl -fLO / wget", true, false},
+        {"Downloads & Transfers", "Resume Download (URL)...", "resume interrupted file download from URL: ", "curl -C - -fLO / wget -c", true, false},
+        {"Downloads & Transfers", "Verify File Checksum...", "verify SHA-256 checksum of downloaded file against expected hash: ", "sha256sum / shasum / certutil", true, false},
+        {"Downloads & Transfers", "Copy File via SSH (scp)...", "copy file over SSH using scp: ", "Opens in terminal for password/SSH prompt", true, true},
+
+        // 4. Files, Search & Archives
+        {"Files, Search & Archives", "Find Files Larger Than X MB...", "find files larger than 100MB in path: ", "find -size / PowerShell", true, false},
+        {"Files, Search & Archives", "Find Recently Modified Files...", "find files modified in the last 7 days in path: ", "find -mtime / PowerShell", true, false},
+        {"Files, Search & Archives", "Folder Sizes by Subfolder...", "show disk usage of each subfolder in: ", "du -sh * | sort -h", true, false},
+        {"Files, Search & Archives", "Compress Folder (.zip/.tar.gz)...", "compress folder into archive: ", "tar -czf / zip -r / Compress-Archive", true, false},
+        {"Files, Search & Archives", "Extract Archive...", "extract archive file: ", "tar -xf / unzip / Expand-Archive", true, false},
+        {"Files, Search & Archives", "Sync / Backup Folder (Dry-Run)...", "show dry-run command to sync/backup source folder to destination: ", "rsync -avhn / robocopy /L", true, false},
+        {"Files, Search & Archives", "Preview Bulk Rename...", "preview command to bulk rename files matching pattern: ", "Dry-run preview before renaming", true, false},
+
+        // 5. Processes, Services & Logs
+        {"Processes, Services & Logs", "Find Process Using Port...", "find which process is using TCP port: ", "ss -tulpn / lsof / netstat", true, false},
+        {"Processes, Services & Logs", "Stop Process Using Port...", "stop process listening on TCP port: ", "Review PID before confirming", true, false},
+        {"Processes, Services & Logs", "Service Status...", "check status of system service: ", "systemctl status / launchctl / sc query", true, false},
+        {"Processes, Services & Logs", "Restart Service...", "restart system service: ", "Opens in terminal if elevated", true, true},
+        {"Processes, Services & Logs", "View Recent System Error Logs", "show last 50 system error log entries", "journalctl -p err -n 50 / Event Log", false, false},
+        {"Processes, Services & Logs", "View Service Logs...", "show recent logs for service: ", "journalctl -u <svc> -n 50", true, false},
+
+        // 6. Network & Diagnostics
+        {"Network & Diagnostics", "Ping Host...", "ping host 4 times: ", "ping -c 4 / ping -n 4", true, false},
+        {"Network & Diagnostics", "Traceroute Host...", "run traceroute to host: ", "traceroute / tracert", true, false},
+        {"Network & Diagnostics", "Test TCP Port...", "test if remote TCP host and port are reachable: ", "nc -zv / Test-NetConnection", true, false},
+        {"Network & Diagnostics", "Firewall Status", "check system firewall status", "ufw status / pfctl / netsh", false, true},
+        {"Network & Diagnostics", "Flush DNS Cache", "flush local DNS resolver cache", "resolvectl / dscacheutil / ipconfig", false, false},
+        {"Network & Diagnostics", "Wi-Fi Signal & SSID", "show current Wi-Fi network name and signal strength", "nmcli / iwconfig / netsh wlan", false, false},
+
+        // 7. Developer, Git & Containers
+        {"Developer, Git & Containers", "Search Text in Project...", "search for text pattern recursively in current project: ", "rg / grep -rn / findstr", true, false},
+        {"Developer, Git & Containers", "Create Python venv...", "create Python virtual environment named: ", "python3 -m venv", true, false},
+        {"Developer, Git & Containers", "Clean & Rebuild CMake", "clean and rebuild CMake project in build directory", "cmake --build build --clean-first -j", false, false},
+        {"Developer, Git & Containers", "Git Undo Last Commit (Soft)", "undo last git commit while keeping staged changes", "git reset --soft HEAD~1", false, false},
+        {"Developer, Git & Containers", "List Running Docker Containers", "list running Docker containers", "docker ps", false, false},
+        {"Developer, Git & Containers", "Generate SSH Key Pair...", "generate ed25519 SSH key pair with comment: ", "Opens in terminal for passphrase", true, true},
+
+        // 8. Media & Documents
+        {"Media & Documents", "Convert Video / Audio (ffmpeg)...", "convert media file using ffmpeg: ", "ffmpeg -i input output", true, false},
+        {"Media & Documents", "Compress / Resize Image...", "resize or compress image file: ", "magick / convert", true, false},
+        {"Media & Documents", "Merge / Split PDF...", "merge or split PDF files: ", "pdfunite / qpdf", true, false},
+        {"Media & Documents", "Inspect Media Info (ffprobe)...", "show codec, resolution and duration of media file: ", "ffprobe -hide_banner", true, false},
+    };
+    return kShellTasks;
+}
+
 // ─── Pure C++ Public Utilities ────────────────────────────────────────────────
 bool evaluateArithmetic(std::string_view expr, double& outValue, std::string& outError) {
     ExprParser parser(expr);

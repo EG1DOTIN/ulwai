@@ -288,25 +288,49 @@ int CliRunner::executeSinglePrompt(
         std::cout << "\r\033[K"; // Clear line
 
         std::string cmd = utils::stripShellMarkdown(result);
+        const auto riskInfo = utils::classifyShellCommandRisk(cmd);
         std::cout << "\n\033[1;33mSuggested Command:\033[0m\n  \033[1;37m" << cmd << "\033[0m\n\n";
-        std::cout << "Execute this command? [y/N]: " << std::flush;
 
-        std::string ans;
-        std::getline(std::cin, ans);
-        if (!ans.empty() && (ans[0] == 'y' || ans[0] == 'Y')) {
-            std::cout << "\n\033[1;36m[Executing...]\033[0m\n";
-            std::string output;
-            int ret = platform::executeCommand(cmd, output);
-            std::cout << output;
-            if (ret != 0) {
-                std::cout << "\n\033[1;31m[Exit code: " << ret << "]\033[0m\n";
+        if (riskInfo.risk == utils::ShellCommandRisk::HighRisk ||
+            riskInfo.risk == utils::ShellCommandRisk::ElevatedOrInteractive) {
+            if (riskInfo.risk == utils::ShellCommandRisk::HighRisk) {
+                std::cout << "\033[1;31m[HIGH RISK]\033[0m " << riskInfo.reason << "\n";
+            } else {
+                std::cout << "\033[1;36m[Terminal Only]\033[0m " << riskInfo.reason << "\n";
             }
-            conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, output, false, engine, config_.resolveModel(engine));
+            std::cout << "Open in system terminal? [t=Open in Terminal / N=Cancel]: " << std::flush;
+            std::string ans;
+            std::getline(std::cin, ans);
+            if (!ans.empty() && (ans[0] == 't' || ans[0] == 'T')) {
+                const bool launched = platform::openCommandInTerminal(cmd);
+                const std::string statusMsg = launched ? "[Opened in system terminal]" : "Failed to launch system terminal.";
+                std::cout << statusMsg << "\n";
+                conversation_.addMessage(Role::User, prompt, true);
+                conversation_.addMessage(Role::Assistant, result, true, statusMsg, false, engine, config_.resolveModel(engine));
+            } else {
+                std::cout << "Execution cancelled.\n";
+                conversation_.addMessage(Role::User, prompt, true);
+                conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user", false, engine, config_.resolveModel(engine));
+            }
         } else {
-            std::cout << "Execution cancelled.\n";
-            conversation_.addMessage(Role::User, prompt, true);
-            conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user", false, engine, config_.resolveModel(engine));
+            std::cout << "Execute this command? [y/N]: " << std::flush;
+            std::string ans;
+            std::getline(std::cin, ans);
+            if (!ans.empty() && (ans[0] == 'y' || ans[0] == 'Y')) {
+                std::cout << "\n\033[1;36m[Executing...]\033[0m\n";
+                std::string output;
+                int ret = platform::executeCommand(cmd, output);
+                std::cout << output;
+                if (ret != 0) {
+                    std::cout << "\n\033[1;31m[Exit code: " << ret << "]\033[0m\n";
+                }
+                conversation_.addMessage(Role::User, prompt, true);
+                conversation_.addMessage(Role::Assistant, result, true, output, false, engine, config_.resolveModel(engine));
+            } else {
+                std::cout << "Execution cancelled.\n";
+                conversation_.addMessage(Role::User, prompt, true);
+                conversation_.addMessage(Role::Assistant, result, true, "Cancelled by user", false, engine, config_.resolveModel(engine));
+            }
         }
     } else {
         std::cout << "\r\033[K";
@@ -431,6 +455,16 @@ int CliRunner::runInteractive() {
                 }
                 std::cout << "    • " << t.label << "  →  \"" << t.samplePrompt << "\"\n"
                           << "      \033[2m(" << t.commandPreview << ")\033[0m\n";
+            }
+            std::cout << "\n\033[1;33mAI Shell Tasks (Shell Mode — always confirm first):\033[0m\n";
+            lastCat = {};
+            for (const auto& st : local::getAiShellTasks()) {
+                if (st.category != lastCat) {
+                    lastCat = st.category;
+                    std::cout << "\n  \033[1m" << st.category << "\033[0m\n";
+                }
+                std::cout << "    • " << st.label << "  →  \"" << st.templatePrompt << "\"\n"
+                          << "      \033[2m(" << st.hint << ")\033[0m\n";
             }
             std::cout << "\n";
             continue;

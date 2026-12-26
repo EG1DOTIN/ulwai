@@ -1029,6 +1029,9 @@ void MainWindow::refreshActiveSessionView() {
 void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
     QMenu menu(this);
     menu.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+    QAction* offlineHdr = menu.addAction("Offline Read-Only Tasks");
+    offlineHdr->setEnabled(false);
+
     std::string_view lastCat;
     QMenu* currentSub = nullptr;
     for (const auto& spec : local::getPredefinedLocalTasks()) {
@@ -1066,6 +1069,42 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
             connect(act, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
         }
     }
+
+    menu.addSeparator();
+    QAction* shellHdr = menu.addAction("AI Shell Tasks (Confirm First)");
+    shellHdr->setEnabled(false);
+
+    std::string_view lastShellCat;
+    QMenu* shellSub = nullptr;
+    for (const auto& task : local::getAiShellTasks()) {
+        if (task.category != lastShellCat) {
+            lastShellCat = task.category;
+            shellSub = menu.addMenu(QString::fromUtf8(task.category.data(), static_cast<int>(task.category.size())));
+            shellSub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(task.label.data(), static_cast<int>(task.label.size()));
+        const QString tmpl = QString::fromUtf8(task.templatePrompt.data(), static_cast<int>(task.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(task.hint.data(), static_cast<int>(task.hint.size()));
+        const bool needsInput = task.needsInput;
+        QAction* act = (shellSub ? shellSub : &menu)->addAction(title);
+        act->setToolTip(hint + " — always asks permission before running");
+        connect(act, &QAction::triggered, this, [this, tmpl, needsInput]() {
+            if (modeShellRadio_) modeShellRadio_->setChecked(true);
+            if (needsInput) {
+                if (promptInput_) {
+                    promptInput_->setPlainText(tmpl);
+                    promptInput_->setFocus();
+                    QTextCursor cursor = promptInput_->textCursor();
+                    cursor.movePosition(QTextCursor::End);
+                    promptInput_->setTextCursor(cursor);
+                }
+                statusBar()->showMessage("Shell Mode selected — complete the prompt and press Enter (command will ask permission).", 4500);
+            } else {
+                submitPromptInternal(tmpl, AssistantMode::Shell);
+            }
+        });
+    }
+
     if (anchor) {
         menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));
     } else {
@@ -1863,26 +1902,41 @@ void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& com
         return;
     }
 
-    // Only prompt when the command appears interactive/TUI or uses sudo (avoid double confirmation on normal commands)
-    if (utils::isInteractiveShellCommand(command.toStdString())) {
+    const auto riskInfo = utils::classifyShellCommandRisk(command.toStdString());
+    if (riskInfo.risk == utils::ShellCommandRisk::HighRisk) {
         QMessageBox msgBox(this);
-        msgBox.setWindowTitle("Interactive / Sudo Command Detected");
+        msgBox.setWindowTitle("High-Risk Shell Command");
+        msgBox.setIcon(QMessageBox::Warning);
+        msgBox.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+        msgBox.setText(QString("<b>Warning: Potentially destructive command</b><br><br><code>%1</code>").arg(command.toHtmlEscaped()));
+        msgBox.setInformativeText(QString::fromStdString(riskInfo.reason) +
+                                  "\n\nFor safety, high-risk commands never run inline inside ULWAI. Review carefully before opening in your system terminal.");
+        QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::ActionRole);
+        QPushButton* cancelBtn = msgBox.addButton("Cancel", QMessageBox::RejectRole);
+        msgBox.setDefaultButton(cancelBtn);
+        msgBox.exec();
+        if (msgBox.clickedButton() == termBtn) {
+            onShellOpenInTerminalRequested(messageIndex, command);
+        }
+        return;
+    }
+
+    if (riskInfo.risk == utils::ShellCommandRisk::ElevatedOrInteractive) {
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("Terminal Required (Elevated / Interactive)");
         msgBox.setIcon(QMessageBox::Information);
-        msgBox.setText(QString("This command appears to need an interactive terminal or password:\n\n%1").arg(command));
-        msgBox.setInformativeText("Full-screen tools (top, htop, vim, nano, ssh) and sudo prompts cannot run interactively inside the chat pipe.");
+        msgBox.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+        msgBox.setText(QString("This command must run in your system terminal:\n\n%1").arg(command));
+        msgBox.setInformativeText(QString::fromStdString(riskInfo.reason) +
+                                  "\n\nPasswords and root/package-manager commands are opened in your OS terminal only (ULWAI never handles passwords).");
         QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::AcceptRole);
-        QPushButton* runHereBtn = msgBox.addButton("Run Here Anyway", QMessageBox::ActionRole);
         msgBox.addButton("Cancel", QMessageBox::RejectRole);
         msgBox.setDefaultButton(termBtn);
         msgBox.exec();
-
         if (msgBox.clickedButton() == termBtn) {
             onShellOpenInTerminalRequested(messageIndex, command);
-            return;
         }
-        if (msgBox.clickedButton() != runHereBtn) {
-            return;
-        }
+        return;
     }
 
     activeShellMessageIndex_ = messageIndex;

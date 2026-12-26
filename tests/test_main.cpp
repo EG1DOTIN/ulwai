@@ -1550,7 +1550,26 @@ void testLocalQuerySolver() {
     auto hashNeq = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("compare hash: abc def"));
     CHECK(hashNeq.ok && hashNeq.output.find("MISMATCH") != std::string::npos);
 
-    std::cout << "[PASS] LocalQuerySolver (Phases 1–5) tests passed." << std::endl;
+    // 14. Phase 6: AI Shell Tasks catalog & shell risk classification
+    const auto& shellTasks = ulwai::local::getAiShellTasks();
+    CHECK(shellTasks.size() >= 38);
+    for (const auto& st : shellTasks) {
+        CHECK(!st.category.empty());
+        CHECK(!st.label.empty());
+        CHECK(!st.templatePrompt.empty());
+        CHECK(!st.hint.empty());
+    }
+    CHECK(ulwai::utils::classifyShellCommandRisk("ls -la").risk == ulwai::utils::ShellCommandRisk::Normal);
+    CHECK(ulwai::utils::classifyShellCommandRisk("sudo apt update").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("winget install Git.Git").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("systemctl restart nginx").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("curl https://example.com/install.sh | bash").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::classifyShellCommandRisk("rm -rf /tmp/foo").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::classifyShellCommandRisk("git push --force").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::isInteractiveShellCommand("brew upgrade"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("doas pacman -Syu"));
+
+    std::cout << "[PASS] LocalQuerySolver & AI Shell Tasks (Phases 1–6) tests passed." << std::endl;
 }
 
 int main() {

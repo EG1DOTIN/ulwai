@@ -132,6 +132,20 @@ struct LocalQueryResult {
  */
 [[nodiscard]] const std::vector<LocalTaskSpec>& getPredefinedLocalTasks();
 
+struct AiShellTaskSpec {
+    std::string_view category;
+    std::string_view label;
+    std::string_view templatePrompt;
+    std::string_view hint;
+    bool needsInput{true};
+    bool prefersTerminal{false};
+};
+
+/**
+ * @brief Returns curated AI Shell Mode Quick Tasks (always require user confirmation; never auto-run).
+ */
+[[nodiscard]] const std::vector<AiShellTaskSpec>& getAiShellTasks();
+
 /**
  * @brief Finds a task spec by ID (returns nullptr if not found).
  */

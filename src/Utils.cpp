@@ -191,8 +191,8 @@ bool isInteractiveShellCommand(std::string_view command) noexcept {
             cmd = cmd.substr(slash + 1);
         }
 
-        // Privilege escalation always may require password / TTY unless explicitly non-interactive (-n)
-        if (cmd == "sudo" || cmd == "su" || cmd == "pkexec") {
+        // Privilege escalation always may require password / TTY
+        if (cmd == "sudo" || cmd == "su" || cmd == "pkexec" || cmd == "doas" || cmd == "run0") {
             return true;
         }
 
@@ -212,13 +212,36 @@ bool isInteractiveShellCommand(std::string_view command) noexcept {
             "htop", "btop", "atop", "glances", "nmon", "iotop", "iftop", "nvtop",
             "vim", "nvim", "vi", "nano", "emacs", "pico", "micro",
             "less", "more", "man", "info",
-            "ssh", "sftp", "telnet", "ftp",
+            "ssh", "scp", "sftp", "telnet", "ftp",
             "tmux", "screen", "mc", "ranger", "nnn", "lf", "ncdu", "fzf",
             "gdb", "lldb", "passwd", "visudo", "nmtui", "alsamixer", "pulsemixer",
-            "dpkg-reconfigure", "aptitude", "raspi-config"
+            "dpkg-reconfigure", "aptitude", "raspi-config",
+            "pacman", "ufw"
         };
         for (std::string_view ic : kInteractiveCmds) {
             if (cmd == ic) return true;
+        }
+
+        // Package managers: allow read-only list/search/show/info inline; route mutations to Terminal only
+        if (cmd == "apt" || cmd == "apt-get" || cmd == "dnf" || cmd == "yum" || cmd == "zypper" ||
+            cmd == "brew" || cmd == "winget" || cmd == "choco" || cmd == "scoop" ||
+            cmd == "snap" || cmd == "flatpak") {
+            std::string_view r = rest;
+            std::string_view sub = nextToken(r);
+            if (sub == "list" || sub == "search" || sub == "show" || sub == "info" ||
+                sub == "policy" || sub == "outdated") {
+                return false;
+            }
+            return true;
+        }
+
+        if (cmd == "systemctl" || cmd == "service") {
+            std::string_view r = rest;
+            std::string_view sub = nextToken(r);
+            if (sub == "start" || sub == "stop" || sub == "restart" || sub == "reload" ||
+                sub == "enable" || sub == "disable" || sub == "edit" || sub == "mask" || sub == "unmask") {
+                return true;
+            }
         }
 
         // `crontab -e` or `systemctl edit`
@@ -251,6 +274,37 @@ bool isInteractiveShellCommand(std::string_view command) noexcept {
         }
     }
     return segmentIsInteractive(command.substr(segStart));
+}
+
+ShellCommandRiskInfo classifyShellCommandRisk(std::string_view command) {
+    std::string lower(command);
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+
+    auto hasAny = [&](std::initializer_list<std::string_view> needles) {
+        for (auto n : needles) {
+            if (lower.find(n) != std::string::npos) return true;
+        }
+        return false;
+    };
+
+    if ((lower.find("curl ") != std::string::npos || lower.find("wget ") != std::string::npos) &&
+        hasAny({"| sh", "|sh", "| bash", "|bash", "| zsh", "|zsh", "| sudo sh", "| sudo bash", "| iex"})) {
+        return {ShellCommandRisk::HighRisk, "Downloads and pipes a remote script directly into a shell."};
+    }
+    if (hasAny({"rm -rf", "rm -fr", "rm -r -f", "remove-item"}) &&
+        (lower.find("rm ") != std::string::npos || lower.find("-force") != std::string::npos)) {
+        return {ShellCommandRisk::HighRisk, "Recursive forced deletion can permanently remove files."};
+    }
+    if (hasAny({"mkfs", "diskpart", "format c:", "dd if=", "chmod -r 777", ":(){", "git reset --hard", "git push --force", "git push -f"})) {
+        return {ShellCommandRisk::HighRisk, "Destructive system, disk, permission, or history command detected."};
+    }
+    if (isInteractiveShellCommand(command)) {
+        return {ShellCommandRisk::ElevatedOrInteractive,
+                "Requires administrator/root permission, package-manager output, or an interactive terminal."};
+    }
+    return {ShellCommandRisk::Normal, ""};
 }
 
 std::vector<CodeBlock> extractCodeBlocks(std::string_view text) {
