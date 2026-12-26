@@ -1038,10 +1038,33 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
             currentSub->setStyleSheet(menu.styleSheet());
         }
         const QString title = QString::fromUtf8(spec.label.data(), static_cast<int>(spec.label.size()));
-        QAction* act = (currentSub ? currentSub : &menu)->addAction(title);
-        act->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
         const auto id = spec.id;
-        connect(act, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+        QMenu* parentMenu = currentSub ? currentSub : &menu;
+        if (spec.pickerKind != local::PathPickerKind::None) {
+            QMenu* pathSub = parentMenu->addMenu(title);
+            pathSub->setStyleSheet(menu.styleSheet());
+            QAction* typeAct = pathSub->addAction("Type Path in Prompt...");
+            typeAct->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
+            connect(typeAct, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+
+            const bool pickDir = (spec.pickerKind == local::PathPickerKind::Directory);
+            QAction* browseAct = pathSub->addAction(pickDir ? "Browse Folder..." : "Browse File...");
+            connect(browseAct, &QAction::triggered, this, [this, id, pickDir]() {
+                const auto* sp = local::findLocalTaskSpec(id);
+                if (!sp) return;
+                const QString chosen = pickDir
+                    ? QFileDialog::getExistingDirectory(this, "Choose Folder")
+                    : QFileDialog::getOpenFileName(this, "Choose File", "", "All Files (*.*)");
+                if (chosen.isEmpty()) return;
+                const QString prefix = QString::fromUtf8(sp->promptPrefix.data(), static_cast<int>(sp->promptPrefix.size()));
+                const QString query = QString("%1 \"%2\"").arg(prefix, chosen);
+                submitPromptInternal(query, AssistantMode::Chat);
+            });
+        } else {
+            QAction* act = parentMenu->addAction(title);
+            act->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
+            connect(act, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+        }
     }
     if (anchor) {
         menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));

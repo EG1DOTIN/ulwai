@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -694,11 +695,12 @@ LocalQueryResult handleCpuInfo() {
     return {true, out.str(), cmd, out.str()};
 }
 
-LocalQueryResult handleDiskSpace() {
-    auto snap = platform::getDiskSnapshot();
-    const std::string cmd = "Native C++: std::filesystem::space(cwd)";
+LocalQueryResult handleDiskSpace(const std::string& arg) {
+    const std::filesystem::path target = normalizeUserPath(arg);
+    auto snap = platform::getDiskSnapshot(target);
+    const std::string cmd = "Native C++: std::filesystem::space(\"" + target.string() + "\")";
     if (!snap.ok) {
-        return {false, "Unable to read disk space for current path.", cmd, ""};
+        return {false, "Unable to read disk space for `" + target.string() + "`.", cmd, ""};
     }
     const double pct = snap.totalBytes > 0
         ? (static_cast<double>(snap.usedBytes) * 100.0 / static_cast<double>(snap.totalBytes))
@@ -761,13 +763,145 @@ LocalQueryResult handleTemperatures() {
 constexpr size_t kMaxFsEntriesScan = 5000;
 
 std::filesystem::path resolveTargetDirectory(const std::string& arg) {
-    std::string t = trim(arg);
-    if (t.empty() || t == "." || t == "here" || t == "this folder" || t == "current folder") {
-        std::error_code ec;
-        auto cwd = std::filesystem::current_path(ec);
-        return ec ? std::filesystem::path(".") : cwd;
+    return normalizeUserPath(arg);
+}
+
+std::string formatFileTime(std::filesystem::file_time_type ft) {
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+    const std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
+    std::tm tmBuf{};
+    if (!safeLocalTime(tt, tmBuf)) return "unknown";
+    std::ostringstream ss;
+    ss << std::put_time(&tmBuf, "%Y-%m-%d %H:%M:%S");
+    return ss.str();
+}
+
+std::string formatPermissions(std::filesystem::perms p) {
+    using P = std::filesystem::perms;
+    std::string s(9, '-');
+    if ((p & P::owner_read) != P::none) s[0] = 'r';
+    if ((p & P::owner_write) != P::none) s[1] = 'w';
+    if ((p & P::owner_exec) != P::none) s[2] = 'x';
+    if ((p & P::group_read) != P::none) s[3] = 'r';
+    if ((p & P::group_write) != P::none) s[4] = 'w';
+    if ((p & P::group_exec) != P::none) s[5] = 'x';
+    if ((p & P::others_read) != P::none) s[6] = 'r';
+    if ((p & P::others_write) != P::none) s[7] = 'w';
+    if ((p & P::others_exec) != P::none) s[8] = 'x';
+    return s;
+}
+
+LocalQueryResult handleFileInfo(const std::string& arg) {
+    const std::filesystem::path target = normalizeUserPath(arg);
+    const std::string cmd = "Native C++: std::filesystem::status / file_size / last_write_time";
+    std::error_code ec;
+    if (trim(arg).empty()) {
+        return {false, "Please provide a file or folder path (e.g. `file info CMakeLists.txt`).", cmd, ""};
     }
-    return std::filesystem::path(t);
+    const auto st = std::filesystem::symlink_status(target, ec);
+    if (ec || !std::filesystem::exists(st)) {
+        return {false, "Path not found: `" + target.string() + "`", cmd, ""};
+    }
+    std::string kind = "other";
+    if (std::filesystem::is_regular_file(st)) kind = "regular file";
+    else if (std::filesystem::is_directory(st)) kind = "directory";
+    else if (std::filesystem::is_symlink(st)) kind = "symlink";
+
+    std::ostringstream out;
+    out << "**File Info (`" << target.string() << "`):**\n"
+        << "- **Type:** `" << kind << "`\n"
+        << "- **Permissions:** `" << formatPermissions(st.permissions()) << "`";
+    if (std::filesystem::is_regular_file(st)) {
+        std::error_code szEc;
+        const auto sz = std::filesystem::file_size(target, szEc);
+        if (!szEc) {
+            out << "\n- **Size:** `" << formatBytesHuman(static_cast<uint64_t>(sz))
+                << "` (" << static_cast<uint64_t>(sz) << " bytes)";
+        }
+    }
+    std::error_code tmEc;
+    const auto mtime = std::filesystem::last_write_time(target, tmEc);
+    if (!tmEc) {
+        out << "\n- **Modified:** `" << formatFileTime(mtime) << "`";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleFileSha256(const std::string& arg) {
+    const std::filesystem::path target = normalizeUserPath(arg);
+    const std::string cmd = "Native C++: streaming FIPS 180-4 SHA-256 (64 KB buffer, max 256 MB)";
+    if (trim(arg).empty()) {
+        return {false, "Please provide a file path (e.g. `file sha256 README.md`).", cmd, ""};
+    }
+    std::string hex;
+    std::string err;
+    if (!computeFileSha256Hex(target, hex, err)) {
+        return {false, "**File SHA-256 failed:** " + err, cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**File SHA-256 (`" << target.string() << "`):**\n`" << hex << "`";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleRecentFiles(const std::string& arg) {
+    const std::filesystem::path dir = normalizeUserPath(arg);
+    const std::string cmd = "Native C++: std::filesystem scan for top 10 recent files (max 5,000 entries)";
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return {false, "Directory not found: `" + dir.string() + "`", cmd, ""};
+    }
+
+    struct RecentEntry {
+        std::filesystem::file_time_type mtime;
+        uint64_t size{0};
+        std::string relPath;
+    };
+    std::vector<RecentEntry> entriesList;
+    size_t scanned = 0;
+    bool capped = false;
+
+    std::filesystem::recursive_directory_iterator it(
+        dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code stEc;
+        const std::string fname = it->path().filename().string();
+        if (it->is_directory(stEc) && !stEc && (fname == ".git" || fname == "node_modules")) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (++scanned > kMaxFsEntriesScan) {
+            capped = true;
+            break;
+        }
+        if (it->is_symlink(stEc) || !it->is_regular_file(stEc) || stEc) continue;
+        std::error_code tmEc, szEc, relEc;
+        const auto mtime = it->last_write_time(tmEc);
+        if (tmEc) continue;
+        const auto sz = it->file_size(szEc);
+        const auto rel = std::filesystem::relative(it->path(), dir, relEc);
+        entriesList.push_back({mtime, szEc ? 0ULL : static_cast<uint64_t>(sz),
+                               relEc ? it->path().filename().string() : rel.string()});
+    }
+
+    std::sort(entriesList.begin(), entriesList.end(), [](const RecentEntry& a, const RecentEntry& b) {
+        return a.mtime > b.mtime;
+    });
+    if (entriesList.size() > 10) entriesList.resize(10);
+
+    std::ostringstream out;
+    out << "**Most Recently Modified Files in `" << dir.string() << "`:**\n";
+    if (entriesList.empty()) {
+        out << "- *(No regular files found)*";
+    } else {
+        for (const auto& e : entriesList) {
+            out << "- `" << formatFileTime(e.mtime) << "` · `" << formatBytesHuman(e.size)
+                << "` — `" << e.relPath << "`\n";
+        }
+    }
+    if (capped) out << "\n*(Scan capped at 5,000 entries)*";
+    return {true, out.str(), cmd, out.str()};
 }
 
 std::string firstLineTrimmed(std::string_view text) {
@@ -1077,67 +1211,73 @@ std::string_view localQueryPolicyToId(LocalQueryPolicy policy) noexcept {
 const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
     static const std::vector<LocalTaskSpec> kTasks = {
         {LocalTaskId::CurrentTimeDate, "Date & Time", "Current Time & Date",
-         "what time is it", "Native C++: <chrono> system_clock + localtime/gmtime", false},
+         "what time is it", "Native C++: <chrono> system_clock + localtime/gmtime", false, PathPickerKind::None, ""},
         {LocalTaskId::WorldClock, "Date & Time", "World Clock (UTC/IST/EST/JST)",
-         "world clock", "Native C++: <chrono> fixed UTC offsets", false},
+         "world clock", "Native C++: <chrono> fixed UTC offsets", false, PathPickerKind::None, ""},
         {LocalTaskId::UnixTimestamp, "Date & Time", "Unix Timestamp Now",
-         "unix timestamp", "Native C++: <chrono> system_clock epoch", false},
+         "unix timestamp", "Native C++: <chrono> system_clock epoch", false, PathPickerKind::None, ""},
         {LocalTaskId::DaysUntilDate, "Date & Time", "Days Until Date...",
-         "days until 2027-01-01", "Native C++: <chrono>/<ctime> calendar diff", true},
+         "days until 2027-01-01", "Native C++: <chrono>/<ctime> calendar diff", true, PathPickerKind::None, ""},
 
         {LocalTaskId::GenerateUuid, "Utilities", "Generate UUID v4",
-         "generate uuid", "Native C++: std::random_device + mt19937_64", false},
+         "generate uuid", "Native C++: std::random_device + mt19937_64", false, PathPickerKind::None, ""},
         {LocalTaskId::Calculate, "Utilities", "Calculate Expression...",
-         "calc (12 + 8) * 3.5", "Native C++: safe recursive-descent math parser", true},
+         "calc (12 + 8) * 3.5", "Native C++: safe recursive-descent math parser", true, PathPickerKind::None, ""},
         {LocalTaskId::ConvertBase, "Utilities", "Convert Base (hex/bin/dec)...",
-         "0xff to dec", "Native C++: integer base conversion", true},
+         "0xff to dec", "Native C++: integer base conversion", true, PathPickerKind::None, ""},
         {LocalTaskId::ConvertUnits, "Utilities", "Convert Units (GB/km/°C)...",
-         "10 gb to mb", "Native C++: unit conversion", true},
+         "10 gb to mb", "Native C++: unit conversion", true, PathPickerKind::None, ""},
         {LocalTaskId::TextStats, "Utilities", "Count Words / Chars...",
-         "word count: ", "Native C++: linear text scan", true},
+         "word count: ", "Native C++: linear text scan", true, PathPickerKind::None, ""},
         {LocalTaskId::Base64Encode, "Utilities", "Base64 Encode...",
-         "base64 encode: ", "Native C++: RFC 4648 Base64 encoder", true},
+         "base64 encode: ", "Native C++: RFC 4648 Base64 encoder", true, PathPickerKind::None, ""},
         {LocalTaskId::Base64Decode, "Utilities", "Base64 Decode...",
-         "base64 decode: ", "Native C++: RFC 4648 Base64 decoder", true},
+         "base64 decode: ", "Native C++: RFC 4648 Base64 decoder", true, PathPickerKind::None, ""},
         {LocalTaskId::FormatJson, "Utilities", "Format / Validate JSON...",
-         "format json: {\"a\":1}", "Native C++: nlohmann/json validate & pretty-print", true},
+         "format json: {\"a\":1}", "Native C++: nlohmann/json validate & pretty-print", true, PathPickerKind::None, ""},
         {LocalTaskId::Sha256Hash, "Utilities", "SHA-256 Hash...",
-         "sha256: ", "Native C++: FIPS 180-4 SHA-256", true},
+         "sha256: ", "Native C++: FIPS 180-4 SHA-256", true, PathPickerKind::None, ""},
 
         {LocalTaskId::RamUsage, "System & Hardware", "RAM & Swap Usage",
-         "ram usage", "Native OS API: /proc/meminfo | sysctl+vm_stat | GlobalMemoryStatusEx", false},
+         "ram usage", "Native OS API: /proc/meminfo | sysctl+vm_stat | GlobalMemoryStatusEx", false, PathPickerKind::None, ""},
         {LocalTaskId::CpuInfo, "System & Hardware", "CPU Model, Cores & Load",
-         "cpu info", "Native OS API: /proc/cpuinfo+/proc/loadavg | sysctl | Registry+GetSystemInfo", false},
-        {LocalTaskId::DiskSpace, "System & Hardware", "Disk Space (Current Path)",
-         "disk space", "Native C++: std::filesystem::space(cwd)", false},
+         "cpu info", "Native OS API: /proc/cpuinfo+/proc/loadavg | sysctl | Registry+GetSystemInfo", false, PathPickerKind::None, ""},
+        {LocalTaskId::DiskSpace, "System & Hardware", "Disk Space...",
+         "disk space .", "Native C++: std::filesystem::space(path)", true, PathPickerKind::Directory, "disk space"},
         {LocalTaskId::OsUptime, "System & Hardware", "OS, Kernel & Uptime",
-         "system uptime", "Native OS API: /etc/os-release+uname+/proc/uptime | sysctl | GetTickCount64", false},
+         "system uptime", "Native OS API: /etc/os-release+uname+/proc/uptime | sysctl | GetTickCount64", false, PathPickerKind::None, ""},
         {LocalTaskId::BatteryStatus, "System & Hardware", "Battery Status",
-         "battery status", "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus", false},
+         "battery status", "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus", false, PathPickerKind::None, ""},
         {LocalTaskId::Temperatures, "System & Hardware", "System Temperatures",
-         "cpu temperature", "Native OS API: /sys/class/thermal/thermal_zone*/temp", false},
+         "cpu temperature", "Native OS API: /sys/class/thermal/thermal_zone*/temp", false, PathPickerKind::None, ""},
         {LocalTaskId::TopProcesses, "System & Hardware", "Top 5 Processes",
-         "top processes", "argv-only: ps (POSIX) | tasklist /FO CSV /NH (Windows)", false},
+         "top processes", "argv-only: ps (POSIX) | tasklist /FO CSV /NH (Windows)", false, PathPickerKind::None, ""},
 
         {LocalTaskId::LocalIp, "Network", "Local IP Addresses",
-         "local ip", "Native OS API: getifaddrs | GetAdaptersAddresses", false},
+         "local ip", "Native OS API: getifaddrs | GetAdaptersAddresses", false, PathPickerKind::None, ""},
         {LocalTaskId::DnsLookup, "Network", "DNS Lookup...",
-         "dns lookup example.com", "Native OS API: getaddrinfo", true},
+         "dns lookup example.com", "Native OS API: getaddrinfo", true, PathPickerKind::None, ""},
         {LocalTaskId::OnlineCheck, "Network", "Internet Connectivity Check",
-         "am i online", "Native OS TCP check: 1.1.1.1:443 / 8.8.8.8:53 (1.5s timeout)", false},
+         "am i online", "Native OS TCP check: 1.1.1.1:443 / 8.8.8.8:53 (1.5s timeout)", false, PathPickerKind::None, ""},
         {LocalTaskId::ListeningPorts, "Network", "Listening TCP Ports",
-         "listening ports", "argv-only: ss -tln | lsof -iTCP -sTCP:LISTEN -P -n | netstat -ano", false},
+         "listening ports", "argv-only: ss -tln | lsof -iTCP -sTCP:LISTEN -P -n | netstat -ano", false, PathPickerKind::None, ""},
 
-        {LocalTaskId::FolderSummary, "Files & Developer", "Folder Summary (cwd)",
-         "folder summary", "Native C++: std::filesystem scan (max 5,000 entries)", false},
-        {LocalTaskId::LargestFiles, "Files & Developer", "Top 5 Largest Files (cwd)",
-         "largest files", "Native C++: std::filesystem scan (max 5,000 entries)", false},
-        {LocalTaskId::ProjectStats, "Files & Developer", "Project File Stats (cwd)",
-         "project stats", "Native C++: std::filesystem extension counts (max 5,000 entries)", false},
+        {LocalTaskId::FolderSummary, "Files & Developer", "Folder Summary...",
+         "folder summary .", "Native C++: std::filesystem scan (max 5,000 entries)", true, PathPickerKind::Directory, "folder summary"},
+        {LocalTaskId::LargestFiles, "Files & Developer", "Top 5 Largest Files...",
+         "largest files .", "Native C++: std::filesystem scan (max 5,000 entries)", true, PathPickerKind::Directory, "largest files"},
+        {LocalTaskId::ProjectStats, "Files & Developer", "Project File Stats...",
+         "project stats .", "Native C++: std::filesystem extension counts (max 5,000 entries)", true, PathPickerKind::Directory, "project stats"},
+        {LocalTaskId::RecentFiles, "Files & Developer", "Recent Files (Top 10)...",
+         "recent files .", "Native C++: std::filesystem scan sorted by mtime (max 5,000 entries)", true, PathPickerKind::Directory, "recent files"},
+        {LocalTaskId::FileInfo, "Files & Developer", "File / Folder Info...",
+         "file info ", "Native C++: std::filesystem metadata", true, PathPickerKind::File, "file info"},
+        {LocalTaskId::FileSha256, "Files & Developer", "File SHA-256 Checksum...",
+         "file sha256 ", "Native C++: streaming FIPS 180-4 SHA-256 (max 256 MB)", true, PathPickerKind::File, "file sha256"},
         {LocalTaskId::ToolVersions, "Files & Developer", "Developer Tool Versions",
-         "tool versions", "argv-only read-only: <tool> --version (allow-listed)", false},
+         "tool versions", "argv-only read-only: <tool> --version (allow-listed)", false, PathPickerKind::None, ""},
         {LocalTaskId::GitSummary, "Files & Developer", "Git Repository Summary",
-         "git status", "argv-only: git rev-parse / status --short / log -1 --oneline", false},
+         "git status", "argv-only: git rev-parse / status --short / log -1 --oneline", false, PathPickerKind::None, ""},
     };
     return kTasks;
 }
@@ -1251,48 +1391,95 @@ std::string generateUuidV4() {
     return ss.str();
 }
 
-std::string computeSha256Hex(std::string_view data) {
-    static constexpr uint32_t kK[64] = {
-        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
-        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
-        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
-        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
-        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
-        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
-        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
-        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
-    };
+std::filesystem::path normalizeUserPath(std::string_view raw) {
+    std::string t = trim(raw);
+    const std::string lower = toLowerAscii(t);
+    for (std::string_view prep : {"in ", "of ", "for ", "at "}) {
+        if (lower.starts_with(prep)) {
+            t = trim(t.substr(prep.size()));
+            break;
+        }
+    }
+    if (t.size() >= 2 &&
+        ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+        t = t.substr(1, t.size() - 2);
+    }
+    t = trim(t);
+    if (t.empty() || t == "." || t == "here" || t == "this folder" || t == "current folder") {
+        std::error_code ec;
+        auto cwd = std::filesystem::current_path(ec);
+        return ec ? std::filesystem::path(".") : cwd;
+    }
+    if (t == "~") {
+        return platform::getHomeDirectory();
+    }
+    if (t.starts_with("~/") || t.starts_with("~\\")) {
+        return platform::getHomeDirectory() / t.substr(2);
+    }
+    return std::filesystem::path(t);
+}
 
-    std::vector<uint8_t> msg(data.begin(), data.end());
-    const uint64_t bitLen = static_cast<uint64_t>(msg.size()) * 8ULL;
-    msg.push_back(0x80u);
-    while ((msg.size() % 64) != 56) msg.push_back(0x00u);
-    for (int i = 7; i >= 0; --i) {
-        msg.push_back(static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFu));
+namespace {
+class Sha256Hasher {
+public:
+    void update(const uint8_t* data, size_t len) noexcept {
+        totalBits_ += static_cast<uint64_t>(len) * 8ULL;
+        for (size_t i = 0; i < len; ++i) {
+            block_[blockLen_++] = data[i];
+            if (blockLen_ == 64) {
+                compressBlock(block_.data());
+                blockLen_ = 0;
+            }
+        }
     }
 
-    uint32_t h[8] = {
-        0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
-        0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u
-    };
+    [[nodiscard]] std::string finalHex() {
+        block_[blockLen_++] = 0x80u;
+        if (blockLen_ > 56) {
+            while (blockLen_ < 64) block_[blockLen_++] = 0x00u;
+            compressBlock(block_.data());
+            blockLen_ = 0;
+        }
+        while (blockLen_ < 56) block_[blockLen_++] = 0x00u;
+        for (int i = 7; i >= 0; --i) {
+            block_[blockLen_++] = static_cast<uint8_t>((totalBits_ >> (i * 8)) & 0xFFu);
+        }
+        compressBlock(block_.data());
+        std::ostringstream ss;
+        ss << std::hex << std::setfill('0');
+        for (uint32_t word : h_) {
+            ss << std::setw(8) << word;
+        }
+        return ss.str();
+    }
 
-    for (size_t chunk = 0; chunk < msg.size(); chunk += 64) {
+private:
+    void compressBlock(const uint8_t* chunk) noexcept {
+        static constexpr uint32_t kK[64] = {
+            0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+            0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+            0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+            0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+            0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+            0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+            0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+            0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+        };
         uint32_t w[64]{};
         for (int i = 0; i < 16; ++i) {
-            size_t j = chunk + static_cast<size_t>(i * 4);
-            w[i] = (static_cast<uint32_t>(msg[j]) << 24) |
-                   (static_cast<uint32_t>(msg[j + 1]) << 16) |
-                   (static_cast<uint32_t>(msg[j + 2]) << 8) |
-                   static_cast<uint32_t>(msg[j + 3]);
+            size_t j = static_cast<size_t>(i * 4);
+            w[i] = (static_cast<uint32_t>(chunk[j]) << 24) |
+                   (static_cast<uint32_t>(chunk[j + 1]) << 16) |
+                   (static_cast<uint32_t>(chunk[j + 2]) << 8) |
+                   static_cast<uint32_t>(chunk[j + 3]);
         }
         for (int i = 16; i < 64; ++i) {
             uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
             uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16] + s0 + w[i - 7] + s1;
         }
-
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        uint32_t a = h_[0], b = h_[1], c = h_[2], d = h_[3];
+        uint32_t e = h_[4], f = h_[5], g = h_[6], hh = h_[7];
         for (int i = 0; i < 64; ++i) {
             uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
             uint32_t ch = (e & f) ^ ((~e) & g);
@@ -1303,16 +1490,66 @@ std::string computeSha256Hex(std::string_view data) {
             hh = g; g = f; f = e; e = d + temp1;
             d = c; c = b; b = a; a = temp1 + temp2;
         }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        h_[0] += a; h_[1] += b; h_[2] += c; h_[3] += d;
+        h_[4] += e; h_[5] += f; h_[6] += g; h_[7] += hh;
     }
 
-    std::ostringstream ss;
-    ss << std::hex << std::setfill('0');
-    for (uint32_t word : h) {
-        ss << std::setw(8) << word;
+    uint32_t h_[8]{
+        0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
+        0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u
+    };
+    std::array<uint8_t, 64> block_{};
+    size_t blockLen_{0};
+    uint64_t totalBits_{0};
+};
+} // namespace
+
+std::string computeSha256Hex(std::string_view data) {
+    Sha256Hasher hasher;
+    hasher.update(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    return hasher.finalHex();
+}
+
+bool computeFileSha256Hex(const std::filesystem::path& path,
+                          std::string& outHex,
+                          std::string& outError,
+                          uint64_t maxBytes) {
+    outHex.clear();
+    outError.clear();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || !std::filesystem::is_regular_file(path, ec)) {
+        outError = "Regular file not found: `" + path.string() + "`";
+        return false;
     }
-    return ss.str();
+    const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(path, ec));
+    if (ec) {
+        outError = "Cannot read file size: `" + path.string() + "`";
+        return false;
+    }
+    if (sz > maxBytes) {
+        outError = "File exceeds safety cap of " + formatBytesHuman(maxBytes) + ".";
+        return false;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        outError = "Cannot open file for reading: `" + path.string() + "`";
+        return false;
+    }
+    Sha256Hasher hasher;
+    std::array<char, 65536> buf{};
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const auto got = in.gcount();
+        if (got > 0) {
+            hasher.update(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(got));
+        }
+    }
+    if (in.bad()) {
+        outError = "I/O error while reading `" + path.string() + "`";
+        return false;
+    }
+    outHex = hasher.finalHex();
+    return true;
 }
 
 bool isValidHostname(std::string_view hostname) noexcept {
@@ -1476,6 +1713,36 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
         MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
         return makeMatch(LocalTaskId::CpuInfo, kind);
     }
+    if (lower.starts_with("file sha256 ") || lower.starts_with("file sha256:")) {
+        const size_t pos = lower.starts_with("file sha256:") ? 12 : 12;
+        return makeMatch(LocalTaskId::FileSha256, MatchKind::Exact, trim(trimmed.substr(pos)));
+    }
+    if (lower.starts_with("file info ") || lower.starts_with("file info:")) {
+        return makeMatch(LocalTaskId::FileInfo, MatchKind::Exact, trim(trimmed.substr(10)));
+    }
+    if (lower.starts_with("disk space ") || lower.starts_with("free disk ")) {
+        const size_t pos = lower.starts_with("disk space ") ? 11 : 10;
+        return makeMatch(LocalTaskId::DiskSpace, MatchKind::Exact, trim(trimmed.substr(pos)));
+    }
+    if (lower.starts_with("folder summary ") || lower.starts_with("directory summary ") || lower.starts_with("folder size ")) {
+        const size_t sp = lower.starts_with("directory summary ") ? 18 : (lower.starts_with("folder summary ") ? 15 : 12);
+        return makeMatch(LocalTaskId::FolderSummary, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+    if (lower.starts_with("largest files ") || lower.starts_with("biggest files ")) {
+        return makeMatch(LocalTaskId::LargestFiles, MatchKind::Exact, trim(trimmed.substr(14)));
+    }
+    if (lower.starts_with("project stats ") || lower.starts_with("file stats ")) {
+        const size_t sp = lower.starts_with("project stats ") ? 14 : 11;
+        return makeMatch(LocalTaskId::ProjectStats, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+    if (lower.starts_with("recent files ") || lower.starts_with("recently modified ")) {
+        const size_t sp = lower.starts_with("recent files ") ? 13 : 18;
+        return makeMatch(LocalTaskId::RecentFiles, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+
+    if (containsWord(lower, "recent files") || containsWord(lower, "recently modified")) {
+        return makeMatch(LocalTaskId::RecentFiles, MatchKind::Exact);
+    }
     if (containsWord(lower, "disk space") || containsWord(lower, "free disk") ||
         containsWord(lower, "disk usage") || containsWord(lower, "storage left") ||
         containsWord(lower, "how much disk") || containsWord(lower, "free space") ||
@@ -1592,7 +1859,7 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         }
         case LocalTaskId::RamUsage:       return handleRamUsage();
         case LocalTaskId::CpuInfo:        return handleCpuInfo();
-        case LocalTaskId::DiskSpace:      return handleDiskSpace();
+        case LocalTaskId::DiskSpace:      return handleDiskSpace(match.argument);
         case LocalTaskId::OsUptime:       return handleOsUptime();
         case LocalTaskId::BatteryStatus:  return handleBatteryStatus();
         case LocalTaskId::Temperatures:   return handleTemperatures();
@@ -1603,6 +1870,9 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         case LocalTaskId::FolderSummary:  return handleFolderSummary(match.argument);
         case LocalTaskId::LargestFiles:   return handleLargestFiles(match.argument);
         case LocalTaskId::ProjectStats:   return handleProjectStats(match.argument);
+        case LocalTaskId::RecentFiles:    return handleRecentFiles(match.argument);
+        case LocalTaskId::FileInfo:       return handleFileInfo(match.argument);
+        case LocalTaskId::FileSha256:     return handleFileSha256(match.argument);
         case LocalTaskId::ToolVersions:   return handleToolVersions(match.argument);
         case LocalTaskId::GitSummary:     return handleGitSummary();
         case LocalTaskId::TopProcesses:   return handleTopProcesses();

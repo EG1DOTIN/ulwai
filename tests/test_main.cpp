@@ -1478,7 +1478,40 @@ void testLocalQuerySolver() {
     auto procRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("top processes"));
     CHECK(procRes.ok && !procRes.output.empty());
 
-    std::cout << "[PASS] LocalQuerySolver (Phase 1, 2 & 3) tests passed." << std::endl;
+    // 12. Phase 4: Custom path normalization & file tasks
+    CHECK(ulwai::local::normalizeUserPath("  \"/tmp\"  ") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("in /tmp") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("for '/tmp'") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("~") == ulwai::platform::getHomeDirectory());
+    CHECK(ulwai::local::normalizeUserPath("~/sub") == ulwai::platform::getHomeDirectory() / "sub");
+    {
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::filesystem::path pdir = std::filesystem::temp_directory_path() / ("ulwai_p4_" + std::to_string(stamp));
+        std::filesystem::create_directories(pdir);
+        std::filesystem::path fpath = pdir / "abc.txt";
+        {
+            std::ofstream f(fpath, std::ios::binary);
+            f << "abc";
+        }
+        auto diskArgMatch = ulwai::local::matchLocalQuery("disk space \"" + pdir.string() + "\"");
+        CHECK(diskArgMatch.taskId == LocalTaskId::DiskSpace);
+        auto diskArgRes = ulwai::local::executeLocalTask(diskArgMatch);
+        CHECK(diskArgRes.ok && diskArgRes.output.find("Used:") != std::string::npos);
+
+        auto infoRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("file info \"" + fpath.string() + "\""));
+        CHECK(infoRes.ok && infoRes.output.find("regular file") != std::string::npos && infoRes.output.find("3 bytes") != std::string::npos);
+
+        auto fshaRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("file sha256 \"" + fpath.string() + "\""));
+        CHECK(fshaRes.ok && fshaRes.output.find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != std::string::npos);
+
+        auto recentRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("recent files \"" + pdir.string() + "\""));
+        CHECK(recentRes.ok && recentRes.output.find("abc.txt") != std::string::npos);
+
+        std::error_code rmEc;
+        std::filesystem::remove_all(pdir, rmEc);
+    }
+
+    std::cout << "[PASS] LocalQuerySolver (Phases 1–4) tests passed." << std::endl;
 }
 
 int main() {

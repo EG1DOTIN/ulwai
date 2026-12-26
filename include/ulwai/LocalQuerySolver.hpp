@@ -14,6 +14,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,7 +70,35 @@ enum class LocalTaskId {
     ProjectStats,
     ToolVersions,
     GitSummary,
-    TopProcesses
+    TopProcesses,
+    // Phase 4: Path-Based File Inspection & Checksum
+    FileInfo,
+    FileSha256,
+    RecentFiles,
+    // Phase 5: GPU/VRAM, Tiered System Details & Extra Utilities
+    GpuInfo,
+    SystemDetailsSmall,
+    SystemDetailsMedium,
+    SystemDetailsFull,
+    AllDisks,
+    TopRamProcesses,
+    HostUserInfo,
+    PcHealth,
+    ActiveConnections,
+    DnsServers,
+    GitLog,
+    GitBranches,
+    DateDiff,
+    UrlEncode,
+    UrlDecode,
+    GeneratePassword,
+    CompareHash
+};
+
+enum class PathPickerKind {
+    None,
+    Directory,
+    File
 };
 
 struct LocalTaskSpec {
@@ -78,6 +108,8 @@ struct LocalTaskSpec {
     std::string_view samplePrompt;
     std::string_view commandPreview;
     bool needsInput{false};
+    PathPickerKind pickerKind{PathPickerKind::None};
+    std::string_view promptPrefix;
 };
 
 struct LocalMatch {
@@ -121,6 +153,11 @@ struct LocalQueryResult {
  * @brief Pure C++ helpers exposed for unit tests and reuse.
  */
 [[nodiscard]] std::string computeSha256Hex(std::string_view data);
+[[nodiscard]] bool computeFileSha256Hex(const std::filesystem::path& path,
+                                        std::string& outHex,
+                                        std::string& outError,
+                                        uint64_t maxBytes = 256ULL * 1024ULL * 1024ULL);
+[[nodiscard]] std::filesystem::path normalizeUserPath(std::string_view raw);
 [[nodiscard]] std::string base64Encode(std::string_view input);
 [[nodiscard]] bool base64Decode(std::string_view input, std::string& out);
 [[nodiscard]] std::string generateUuidV4();
