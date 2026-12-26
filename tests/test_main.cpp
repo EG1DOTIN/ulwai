@@ -9,6 +9,8 @@
 #include "ulwai/ConversationManager.hpp"
 #include "ulwai/Platform.hpp"
 #include "ulwai/PollinationsClient.hpp"
+#include "ulwai/GeminiClient.hpp"
+#include "ulwai/GroqClient.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
 
@@ -534,6 +536,31 @@ void testConfigEdgeCases() {
     CHECK(customCfg.load(customPath));
     CHECK(customCfg.app_name == "my-custom-assistant");
 
+    // Free-tier cloud provider defaults (Gemini, Groq, OpenRouter)
+    CHECK(loaded.resolveEndpoint("gemini") == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    CHECK(loaded.resolveModel("gemini") == "gemini-2.5-flash");
+    CHECK(loaded.resolveEndpoint("groq") == "https://api.groq.com/openai/v1/chat/completions");
+    CHECK(loaded.resolveModel("groq") == "openai/gpt-oss-120b");
+    CHECK(loaded.resolveEndpoint("openrouter") == "https://openrouter.ai/api/v1/chat/completions");
+    CHECK(loaded.resolveModel("openrouter") == "meta-llama/llama-3.1-8b-instruct:free");
+    CHECK(loaded.resolveEndpoint("huggingface").empty());
+    CHECK(loaded.resolveEndpoint("grok").empty());
+
+    // Round-trip Gemini and Groq keys/models in config JSON
+    std::filesystem::path freeTierPath = tempDir / "free_tier_config.json";
+    {
+        std::ofstream ftFile(freeTierPath);
+        ftFile << R"({"gemini": {"api_key": "gm_test", "model": "gemini-2.5-flash"}, "groq": {"api_key": "gq_test", "model": "openai/gpt-oss-20b"}})";
+    }
+    ulwai::Config ftCfg;
+    CHECK(ftCfg.load(freeTierPath));
+    CHECK(ftCfg.gemini.api_key == "gm_test");
+    CHECK(ftCfg.gemini.model == "gemini-2.5-flash");
+    CHECK(ftCfg.gemini.endpoint == ulwai::GeminiClient::kDefaultEndpoint);
+    CHECK(ftCfg.groq.api_key == "gq_test");
+    CHECK(ftCfg.groq.model == "openai/gpt-oss-20b");
+    CHECK(ftCfg.groq.endpoint == ulwai::GroqClient::kDefaultEndpoint);
+
     // Corrupted JSON resilience test
     std::filesystem::path corruptPath = tempDir / "corrupted_config.json";
     {
@@ -855,15 +882,44 @@ void testClientFactoryAndPollinations() {
     CHECK(openrouter != nullptr);
     CHECK(openrouter->name() == "OpenRouter");
 
-    // Grok
-    auto grok = ulwai::ConversationManager::createClient("grok", cfg);
-    CHECK(grok != nullptr);
-    CHECK(grok->name() == "xAI Grok");
+    // Google Gemini (AI Studio)
+    auto gemini = ulwai::ConversationManager::createClient("gemini", cfg);
+    CHECK(gemini != nullptr);
+    CHECK(gemini->name() == "Google Gemini");
+    {
+        std::string streamed;
+        ulwai::GeminiClient noKey("");
+        ulwai::ChatMessage msg;
+        msg.role = ulwai::Role::User;
+        msg.content = "hi";
+        std::string err = noKey.chat({msg}, "", [&streamed](std::string_view tok) { streamed.append(tok); });
+        CHECK(err.find("Google Gemini API key required") != std::string::npos);
+        CHECK(streamed == err);
+    }
 
-    // HuggingFace
-    auto hf = ulwai::ConversationManager::createClient("huggingface", cfg);
-    CHECK(hf != nullptr);
-    CHECK(hf->name() == "Hugging Face");
+    // Groq
+    auto groq = ulwai::ConversationManager::createClient("groq", cfg);
+    CHECK(groq != nullptr);
+    CHECK(groq->name() == "Groq");
+    {
+        std::string streamed;
+        ulwai::GroqClient noKey("");
+        ulwai::ChatMessage msg;
+        msg.role = ulwai::Role::User;
+        msg.content = "hi";
+        std::string err = noKey.chat({msg}, "", [&streamed](std::string_view tok) { streamed.append(tok); });
+        CHECK(err.find("Groq API key required") != std::string::npos);
+        CHECK(streamed == err);
+    }
+
+    // Removed non-free-tier engines (Hugging Face, xAI Grok) fall back to default (DuckDuckGo)
+    auto removedHf = ulwai::ConversationManager::createClient("huggingface", cfg);
+    CHECK(removedHf != nullptr);
+    CHECK(removedHf->name() == "DuckDuckGo");
+
+    auto removedGrok = ulwai::ConversationManager::createClient("grok", cfg);
+    CHECK(removedGrok != nullptr);
+    CHECK(removedGrok->name() == "DuckDuckGo");
 
     // Pollinations Model catalog validation
     auto models = ulwai::PollinationsClient::getAvailableModels();

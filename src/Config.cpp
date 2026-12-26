@@ -9,11 +9,11 @@
  * KEY RESPONSIBILITIES:
  *   1. Default Presets:
  *      - Provides production-ready defaults for 7 supported engines: Pollinations.ai (free generative AI),
- *        DuckDuckGo (free instant search), Ollama (local offline), OpenAI, OpenRouter, xAI Grok,
- *        and Hugging Face.
+ *        DuckDuckGo (free instant search), Ollama (local offline), OpenAI-Compatible (custom/local servers),
+ *        OpenRouter, Google Gemini (AI Studio), and Groq.
  *   2. Environment Variable Resolution:
  *      - Checks standard environment variables on startup (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
- *        `XAI_API_KEY`, `HF_TOKEN` / `HUGGINGFACE_API_KEY`, `OLLAMA_HOST`).
+ *        `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GROQ_API_KEY`, `OLLAMA_HOST`).
  *      - Allows headless containers and automated workflows to operate securely without storing keys on disk.
  *   3. JSON Persistence (`config.json`):
  *      - Serializes to and loads from `<ConfigDir>/config.json`.
@@ -25,6 +25,8 @@
  */
 
 #include "ulwai/Config.hpp"
+#include "ulwai/GeminiClient.hpp"
+#include "ulwai/GroqClient.hpp"
 #include "ulwai/Platform.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -51,11 +53,11 @@ Config::Config() {
     openrouter.endpoint = "https://openrouter.ai/api/v1/chat/completions";
     openrouter.model = "meta-llama/llama-3.1-8b-instruct:free";
 
-    grok.endpoint = "https://api.x.ai/v1/chat/completions";
-    grok.model = "grok-beta";
+    gemini.endpoint = GeminiClient::kDefaultEndpoint;
+    gemini.model = GeminiClient::kDefaultModel;
 
-    huggingface.endpoint = "https://api-inference.huggingface.co/models/";
-    huggingface.model = "mistralai/Mistral-7B-Instruct-v0.2";
+    groq.endpoint = GroqClient::kDefaultEndpoint;
+    groq.model = GroqClient::kDefaultModel;
 
     // Check environment variables for API keys
     const char* env_openai = std::getenv("OPENAI_API_KEY");
@@ -64,12 +66,12 @@ Config::Config() {
     const char* env_openrouter = std::getenv("OPENROUTER_API_KEY");
     if (env_openrouter) openrouter.api_key = env_openrouter;
 
-    const char* env_xai = std::getenv("XAI_API_KEY");
-    if (env_xai) grok.api_key = env_xai;
+    const char* env_gemini = std::getenv("GEMINI_API_KEY");
+    if (!env_gemini) env_gemini = std::getenv("GOOGLE_API_KEY");
+    if (env_gemini) gemini.api_key = env_gemini;
 
-    const char* env_hf = std::getenv("HF_TOKEN");
-    if (!env_hf) env_hf = std::getenv("HUGGINGFACE_API_KEY");
-    if (env_hf) huggingface.api_key = env_hf;
+    const char* env_groq = std::getenv("GROQ_API_KEY");
+    if (env_groq) groq.api_key = env_groq;
 
     const char* env_ollama = std::getenv("OLLAMA_HOST");
     if (env_ollama && *env_ollama != '\0') {
@@ -137,8 +139,8 @@ bool Config::load(const std::filesystem::path& path) {
         readEngine(j, "ollama", ollama);
         readEngine(j, "openai", openai);
         readEngine(j, "openrouter", openrouter);
-        readEngine(j, "grok", grok);
-        readEngine(j, "huggingface", huggingface);
+        readEngine(j, "gemini", gemini);
+        readEngine(j, "groq", groq);
 
         return true;
     } catch (const std::exception& e) {
@@ -178,8 +180,8 @@ bool Config::save(const std::filesystem::path& path) const {
     writeEngine(j, "ollama", ollama);
     writeEngine(j, "openai", openai);
     writeEngine(j, "openrouter", openrouter);
-    writeEngine(j, "grok", grok);
-    writeEngine(j, "huggingface", huggingface);
+    writeEngine(j, "gemini", gemini);
+    writeEngine(j, "groq", groq);
 
     std::ofstream file(target);
     if (!file.is_open()) return false;
@@ -202,8 +204,8 @@ bool Config::save(const std::filesystem::path& path) const {
 std::string Config::resolveApiKey(const std::string& engine) const {
     if (engine == "openai") return openai.api_key;
     if (engine == "openrouter") return openrouter.api_key;
-    if (engine == "grok") return grok.api_key;
-    if (engine == "huggingface") return huggingface.api_key;
+    if (engine == "gemini") return gemini.api_key;
+    if (engine == "groq") return groq.api_key;
     return "";
 }
 
@@ -212,8 +214,8 @@ std::string Config::resolveModel(const std::string& engine) const {
     if (engine == "openai") return openai.model;
     if (engine == "ollama") return ollama.model;
     if (engine == "openrouter") return openrouter.model;
-    if (engine == "grok") return grok.model;
-    if (engine == "huggingface") return huggingface.model;
+    if (engine == "gemini") return gemini.model;
+    if (engine == "groq") return groq.model;
     if (engine == "duckduckgo") return duckduckgo.model;
     return "default";
 }
@@ -223,8 +225,8 @@ std::string Config::resolveEndpoint(const std::string& engine) const {
     if (engine == "openai") return openai.endpoint;
     if (engine == "ollama") return ollama.endpoint;
     if (engine == "openrouter") return openrouter.endpoint;
-    if (engine == "grok") return grok.endpoint;
-    if (engine == "huggingface") return huggingface.endpoint;
+    if (engine == "gemini") return gemini.endpoint;
+    if (engine == "groq") return groq.endpoint;
     if (engine == "duckduckgo") return duckduckgo.endpoint;
     return "";
 }

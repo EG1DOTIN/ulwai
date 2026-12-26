@@ -110,7 +110,6 @@ set(CORE_SOURCES
     src/PollinationsClient.cpp
     src/OllamaClient.cpp
     src/OpenRouterClient.cpp
-    src/HuggingfaceClient.cpp
     src/ConversationManager.cpp
     src/cli/CliRunner.cpp
     deps/md4c/md4c.c
@@ -128,8 +127,8 @@ set(CORE_HEADERS
     include/ulwai/PollinationsClient.hpp
     include/ulwai/OllamaClient.hpp
     include/ulwai/OpenRouterClient.hpp
-    include/ulwai/GrokClient.hpp
-    include/ulwai/HuggingfaceClient.hpp
+    include/ulwai/GeminiClient.hpp
+    include/ulwai/GroqClient.hpp
     include/ulwai/ConversationManager.hpp
     include/ulwai/cli/CliRunner.hpp
     include/ulwai/Version.hpp

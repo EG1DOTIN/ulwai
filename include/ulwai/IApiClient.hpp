@@ -4,7 +4,7 @@
  *
  * PURPOSE & ARCHITECTURAL ROLE:
  *   Defines the polymorphic contract for executing chat completions and streaming tokens.
- *   All 7 AI backends (Pollinations, DuckDuckGo, Ollama, OpenAI, OpenRouter, Grok, Hugging Face)
+ *   All 7 AI backends (Pollinations, DuckDuckGo, Ollama, OpenAI-Compatible, OpenRouter, Google Gemini, Groq)
  *   implement this interface.
  *
  * DESIGN PATTERNS:

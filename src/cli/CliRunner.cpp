@@ -52,7 +52,7 @@ void CliRunner::printHelp() const {
               << "  ulwai --gui                         Launch Desktop Chat Interface\n"
               << "  ulwai --cli                         Launch Interactive Terminal Chat REPL\n\n"
               << "\033[1mOPTIONS:\033[0m\n"
-              << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface)\n"
+              << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, gemini, groq)\n"
               << "  --model <name>        Model name (for pollinations: openai, openai-fast, gpt-oss)\n"
               << "  -s, --shell           Shell mode: generates command and prompts to execute\n"
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
@@ -67,9 +67,9 @@ void CliRunner::printHelp() const {
               << "  duckduckgo            Instant search answers & definitions (Free, No API key)\n"
               << "  ollama                Local Ollama / llama.cpp models on localhost:11434 (Free, Offline)\n"
               << "  openai                OpenAI API or any OpenAI-compatible server (vLLM, LM Studio, etc.)\n"
-              << "  openrouter            OpenRouter multi-model aggregator (Claude, Llama, Gemini, etc.)\n"
-              << "  grok                  xAI Grok API\n"
-              << "  huggingface           Hugging Face Inference API\n\n"
+              << "  openrouter            OpenRouter multi-model aggregator (free :free tier models available)\n"
+              << "  gemini                Google Gemini API (AI Studio, free tier available)\n"
+              << "  groq                  Groq Cloud API (fast free rate-limited tier)\n\n"
               << "\033[1mEXAMPLES:\033[0m\n"
               << "  " << config_.app_name << " \"Explain quantum computing in simple terms\"\n"
               << "  " << config_.app_name << " -m pollinations --model mistral \"Write a sorting algorithm in C++\"\n"
@@ -145,16 +145,16 @@ int CliRunner::run(int argc, char* argv[]) {
     if (!apiKey.empty()) {
         if (engine == "openai") config_.openai.api_key = apiKey;
         else if (engine == "openrouter") config_.openrouter.api_key = apiKey;
-        else if (engine == "grok") config_.grok.api_key = apiKey;
-        else if (engine == "huggingface") config_.huggingface.api_key = apiKey;
+        else if (engine == "gemini") config_.gemini.api_key = apiKey;
+        else if (engine == "groq") config_.groq.api_key = apiKey;
     }
     if (!model.empty()) {
         if (engine == "pollinations" || engine == "free") config_.pollinations.model = model;
         else if (engine == "openai") config_.openai.model = model;
         else if (engine == "ollama") config_.ollama.model = model;
         else if (engine == "openrouter") config_.openrouter.model = model;
-        else if (engine == "grok") config_.grok.model = model;
-        else if (engine == "huggingface") config_.huggingface.model = model;
+        else if (engine == "gemini") config_.gemini.model = model;
+        else if (engine == "groq") config_.groq.model = model;
     }
 
     if (launchInteractive) {
@@ -294,12 +294,12 @@ int CliRunner::runInteractive() {
             eng = (start == std::string::npos) ? "" : eng.substr(start, end - start + 1);
             if (eng == "pollinations" || eng == "free" || eng == "duckduckgo" || eng == "duck" ||
                 eng == "ollama" || eng == "openai" || eng == "openrouter" ||
-                eng == "grok" || eng == "huggingface") {
+                eng == "gemini" || eng == "groq") {
                 currentEngine = (eng == "free") ? "pollinations" : ((eng == "duck") ? "duckduckgo" : eng);
                 std::cout << "Engine switched to: " << currentEngine << "\n\n";
             } else {
                 std::cout << "\033[1;31mUnknown engine: " << eng << "\033[0m\n"
-                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface\n\n";
+                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, gemini, groq\n\n";
             }
             continue;
         }
@@ -316,8 +316,8 @@ int CliRunner::runInteractive() {
             else if (currentEngine == "openai") config_.openai.model = newModel;
             else if (currentEngine == "ollama") config_.ollama.model = newModel;
             else if (currentEngine == "openrouter") config_.openrouter.model = newModel;
-            else if (currentEngine == "grok") config_.grok.model = newModel;
-            else if (currentEngine == "huggingface") config_.huggingface.model = newModel;
+            else if (currentEngine == "gemini") config_.gemini.model = newModel;
+            else if (currentEngine == "groq") config_.groq.model = newModel;
             std::cout << "Model set to: " << newModel << "\n\n";
             continue;
         }

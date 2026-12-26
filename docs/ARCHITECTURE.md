@@ -47,8 +47,8 @@ flowchart TD
         Ollama["OllamaClient (Offline Local Inference)"]
         OpenAI["OpenAIClient (OpenAI / LM Studio / vLLM)"]
         OpenRouter["OpenRouterClient (Multi-Model Gateway)"]
-        Grok["GrokClient (xAI Models)"]
-        HF["HuggingfaceClient (Hub Serverless API)"]
+        Gemini["GeminiClient (Google AI Studio)"]
+        Groq["GroqClient (Fast Open-Weight Models)"]
     end
 
     subgraph Storage ["Persistent User Storage (~/.config/ulwai/)"]
@@ -79,8 +79,8 @@ flowchart TD
     IApiClient --> Ollama
     IApiClient --> OpenAI
     IApiClient --> OpenRouter
-    IApiClient --> Grok
-    IApiClient --> HF
+    IApiClient --> Gemini
+    IApiClient --> Groq
 
     Config <--> ConfigFile
     ConvMgr <--> HistoryFiles
@@ -132,7 +132,7 @@ The top bar features an integrated, real-time title search engine with instant f
 ├── CMakePresets.json           # Native CMake presets (Release & Debug configurations)
 ├── docs/                       # Complete architectural and user documentation
 │   ├── ARCHITECTURE.md         # Architecture diagrams, memory model, storage schema
-│   ├── ENGINE_GUIDE.md         # Guide to all 7 supported AI engines & developer guide
+│   ├── ENGINE_GUIDE.md         # Setup & API key guide for all 7 supported AI engines
 │   ├── QUERY_FLOW.md           # Sequence diagrams for streaming and shell command execution
 │   └── TESTING_AND_CI.md       # Edge-case test catalog and CI pipeline specs
 ├── scripts/                    # Automation scripts
@@ -153,8 +153,8 @@ The top bar features an integrated, real-time title search engine with instant f
 │   ├── OllamaClient.hpp        # Local offline LLM client
 │   ├── OpenAIClient.hpp        # OpenAI & OpenAI-compatible client
 │   ├── OpenRouterClient.hpp    # Multi-model aggregator client
-│   ├── GrokClient.hpp          # xAI Grok client
-│   ├── HuggingfaceClient.hpp   # Hugging Face serverless client
+│   ├── GeminiClient.hpp        # Google Gemini (AI Studio) client
+│   ├── GroqClient.hpp          # Groq Cloud client
 │   ├── cli/
 │   │   └── CliRunner.hpp       # CLI argument parsing, one-shot prompt, REPL runner
 │   └── ui/

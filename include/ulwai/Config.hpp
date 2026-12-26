@@ -41,8 +41,8 @@ public:
     EngineConfig ollama;
     EngineConfig openai;
     EngineConfig openrouter;
-    EngineConfig grok;
-    EngineConfig huggingface;
+    EngineConfig gemini;
+    EngineConfig groq;
 
     [[nodiscard]] bool load(const std::filesystem::path& path = "");
     [[nodiscard]] bool save(const std::filesystem::path& path = "") const;

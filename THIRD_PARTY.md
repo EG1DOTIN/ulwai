@@ -31,7 +31,7 @@ Below is the complete inventory of third-party libraries and tools used in ULWAI
   - Modern, header-only C++ JSON parser and serializer.
   - Powers configuration loading/saving (`~/.config/ulwai/config.json`).
   - Implements the file-based conversation history store (`~/.config/ulwai/history/*.json`).
-  - Formats API query payloads and parses responses across all supported AI engines (OpenAI, Ollama, OpenRouter, Pollinations, Grok, Hugging Face).
+  - Formats API query payloads and parses responses across all supported AI engines (OpenAI-Compatible, Ollama, OpenRouter, Pollinations, Google Gemini, Groq).
 
 ---
 

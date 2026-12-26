@@ -357,8 +357,8 @@ void MainWindow::setupUi() {
     engineSelector_->addItem("Ollama (Local)", "ollama");
     engineSelector_->addItem("OpenAI (Cloud)", "openai");
     engineSelector_->addItem("OpenRouter", "openrouter");
-    engineSelector_->addItem("xAI Grok", "grok");
-    engineSelector_->addItem("Hugging Face", "huggingface");
+    engineSelector_->addItem("Google Gemini (AI Studio)", "gemini");
+    engineSelector_->addItem("Groq (Fast Free Tier)", "groq");
 
     int idx = engineSelector_->findData(QString::fromStdString(config_.default_engine));
     if (idx >= 0) engineSelector_->setCurrentIndex(idx);

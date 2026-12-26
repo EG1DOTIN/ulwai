@@ -51,11 +51,11 @@ private:
     QLineEdit* openrouterKey_{nullptr};
     QLineEdit* openrouterModel_{nullptr};
 
-    QLineEdit* grokKey_{nullptr};
-    QLineEdit* grokModel_{nullptr};
+    QLineEdit* geminiKey_{nullptr};
+    QLineEdit* geminiModel_{nullptr};
 
-    QLineEdit* hfKey_{nullptr};
-    QLineEdit* hfModel_{nullptr};
+    QLineEdit* groqKey_{nullptr};
+    QLineEdit* groqModel_{nullptr};
 
     QTextEdit* systemPromptEdit_{nullptr};
     QSlider* tempSlider_{nullptr};
