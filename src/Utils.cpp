@@ -299,6 +299,7 @@ std::string formatAssistantLabel(
     else if (engLower == "openrouter") provider = "OpenRouter";
     else if (engLower == "ollama") provider = "Ollama";
     else if (engLower == "groq") provider = "Groq";
+    else if (engLower == "local") provider = "Local System";
     else if (engLower == "duckduckgo" || engLower == "duck") provider = "DuckDuckGo";
     else if (engLower == "anthropic") provider = "Anthropic";
     else if (engLower == "google" || engLower == "gemini") provider = "Google Gemini";

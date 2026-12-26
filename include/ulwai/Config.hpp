@@ -36,6 +36,7 @@ public:
     int font_size{13};
     bool chat_sort_latest_first{false}; // Default: Chronological (User prompt first, then AI response, like ChatGPT/Gemini)
     std::string web_search_provider{"auto"}; // Web Search RAG source: auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng
+    std::string local_query_policy{"ask"};   // Live local tasks policy: ask, auto, off
 
     EngineConfig pollinations;
     EngineConfig duckduckgo;

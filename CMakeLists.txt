@@ -111,6 +111,7 @@ set(CORE_SOURCES
     src/OllamaClient.cpp
     src/OpenRouterClient.cpp
     src/WebSearchRag.cpp
+    src/LocalQuerySolver.cpp
     src/ConversationManager.cpp
     src/cli/CliRunner.cpp
     deps/md4c/md4c.c
@@ -131,6 +132,7 @@ set(CORE_HEADERS
     include/ulwai/GeminiClient.hpp
     include/ulwai/GroqClient.hpp
     include/ulwai/WebSearchRag.hpp
+    include/ulwai/LocalQuerySolver.hpp
     include/ulwai/ConversationManager.hpp
     include/ulwai/cli/CliRunner.hpp
     include/ulwai/Version.hpp

@@ -19,6 +19,7 @@
 #include <atomic>
 #include "ulwai/Config.hpp"
 #include "ulwai/ConversationManager.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/ui/SessionSidebar.hpp"
 #include "ulwai/ui/ChatBubbleView.hpp"
 
@@ -105,6 +106,8 @@ private slots:
     void onStopClicked();
     void onAttachFileClicked();
     void onRemoveAttachmentClicked();
+    void onQuickTasksMenuRequested(QWidget* anchor);
+    void onQuickTaskSelected(local::LocalTaskId taskId);
     void onOpenInBrowserClicked();
     void onPasteContextClicked();
     void onEngineChanged(int index);
@@ -154,6 +157,9 @@ private:
     QPushButton* browserBtn_{nullptr};
     QPushButton* pasteCtxBtn_{nullptr};
     QPushButton* attachBtn_{nullptr};
+    QPushButton* quickTasksBtn_{nullptr};
+    QWidget* emptyQuickTasksBar_{nullptr};
+    QPushButton* emptyQuickTasksBtn_{nullptr};
     QPushButton* updateBannerBtn_{nullptr};
     QLabel* attachmentLabel_{nullptr};
     QPushButton* removeAttachmentBtn_{nullptr};
@@ -191,6 +197,7 @@ private:
     void setupUi();
     void refreshUiLayout();
     void refreshActiveSessionView();
+    void updateQuickTasksBarVisibility();
     [[nodiscard]] AssistantMode getSelectedMode() const noexcept;
 };
 

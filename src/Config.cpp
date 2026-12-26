@@ -123,6 +123,14 @@ bool Config::load(const std::filesystem::path& path) {
             chat_sort_latest_first = j["chat_sort_latest_first"].get<bool>();
         if (j.contains("web_search_provider") && j["web_search_provider"].is_string())
             web_search_provider = j["web_search_provider"].get<std::string>();
+        if (j.contains("local_query_policy") && j["local_query_policy"].is_string()) {
+            std::string pol = j["local_query_policy"].get<std::string>();
+            if (pol == "ask" || pol == "auto" || pol == "off") {
+                local_query_policy = std::move(pol);
+            } else {
+                local_query_policy = "ask";
+            }
+        }
 
         auto readEngine = [](const json& parent, const std::string& key, EngineConfig& cfg) {
             if (parent.contains(key) && parent[key].is_object()) {
@@ -169,6 +177,7 @@ bool Config::save(const std::filesystem::path& path) const {
     j["font_size"] = font_size;
     j["chat_sort_latest_first"] = chat_sort_latest_first;
     j["web_search_provider"] = web_search_provider;
+    j["local_query_policy"] = local_query_policy;
 
     auto writeEngine = [](json& parent, const std::string& key, const EngineConfig& cfg) {
         json item;

@@ -1,0 +1,1013 @@
+/**
+ * @file LocalQuerySolver.cpp
+ * @brief Phase 1 LocalQuerySolver: Date/Time, Calendar, Pure C++ Utilities & Consent Catalog.
+ */
+
+#include "ulwai/LocalQuerySolver.hpp"
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <ctime>
+#include <iomanip>
+#include <limits>
+#include <random>
+#include <sstream>
+#include <string>
+
+namespace ulwai::local {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string trim(std::string_view s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return std::string(s.substr(start, end - start));
+}
+
+bool containsWord(std::string_view haystack, std::string_view needle) noexcept {
+    if (needle.empty() || needle.size() > haystack.size()) return false;
+    size_t pos = 0;
+    auto isWordChar = [](char ch) noexcept {
+        const unsigned char uc = static_cast<unsigned char>(ch);
+        return std::isalnum(uc) != 0 || uc == '_';
+    };
+    while ((pos = haystack.find(needle, pos)) != std::string_view::npos) {
+        const bool leftOk = (pos == 0) || !isWordChar(haystack[pos - 1]);
+        const size_t rightIdx = pos + needle.size();
+        const bool rightOk = (rightIdx >= haystack.size()) || !isWordChar(haystack[rightIdx]);
+        if (leftOk && rightOk) return true;
+        pos += 1;
+    }
+    return false;
+}
+
+bool hasCodeOrExplainIntent(std::string_view lower) noexcept {
+    static constexpr std::string_view kSuppress[] = {
+        "write", "script", "code", "implement", "function", "program", "class",
+        "explain", "how to", "tutorial", "difference between", "example of",
+        "time complexity", "space complexity", "algorithm", "regex"
+    };
+    for (std::string_view kw : kSuppress) {
+        if (containsWord(lower, kw)) return true;
+    }
+    return false;
+}
+
+bool hasMixedQuestionTail(std::string_view lower) noexcept {
+    static constexpr std::string_view kMixed[] = {
+        "suggest", "recommend", "plan", "write an email", "draft", "recipe",
+        "why is", "why am", "should i", "tell me a", "and also", "and tell me",
+        "and help", "and suggest"
+    };
+    for (std::string_view kw : kMixed) {
+        if (containsWord(lower, kw)) return true;
+    }
+    return false;
+}
+
+bool safeLocalTime(std::time_t t, std::tm& out) noexcept {
+#if defined(_WIN32)
+    return localtime_s(&out, &t) == 0;
+#else
+    return localtime_r(&t, &out) != nullptr;
+#endif
+}
+
+bool safeGmTime(std::time_t t, std::tm& out) noexcept {
+#if defined(_WIN32)
+    return gmtime_s(&out, &t) == 0;
+#else
+    return gmtime_r(&t, &out) != nullptr;
+#endif
+}
+
+std::string formatIso(const std::tm& tmBuf) {
+    std::ostringstream ss;
+    ss << std::put_time(&tmBuf, "%Y-%m-%d %H:%M:%S");
+    return ss.str();
+}
+
+std::string formatNumberClean(double v) {
+    if (!std::isfinite(v)) return "NaN";
+    if (std::fabs(v - std::round(v)) < 1e-12 && std::fabs(v) < 1e15) {
+        return std::to_string(static_cast<long long>(std::llround(v)));
+    }
+    std::ostringstream ss;
+    ss << std::setprecision(12) << v;
+    return ss.str();
+}
+
+std::string extractAfterPrefix(std::string_view orig, std::string_view lower, std::string_view prefix) {
+    size_t pos = lower.find(prefix);
+    if (pos == std::string_view::npos) return "";
+    return trim(orig.substr(pos + prefix.size()));
+}
+
+// ─── Safe Recursive-Descent Arithmetic Parser ─────────────────────────────────
+class ExprParser {
+public:
+    explicit ExprParser(std::string_view src) : src_(src) {}
+
+    bool parse(double& out, std::string& err) {
+        skipWs();
+        if (pos_ >= src_.size()) {
+            err = "Empty expression";
+            return false;
+        }
+        if (!parseAddSub(out, err)) return false;
+        skipWs();
+        if (pos_ != src_.size()) {
+            err = "Unexpected character near '" + std::string(src_.substr(pos_, 12)) + "'";
+            return false;
+        }
+        if (!std::isfinite(out)) {
+            err = "Result is not finite (overflow or invalid operation)";
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::string_view src_;
+    size_t pos_{0};
+    int depth_{0};
+    static constexpr int kMaxDepth = 64;
+
+    void skipWs() noexcept {
+        while (pos_ < src_.size() && std::isspace(static_cast<unsigned char>(src_[pos_]))) {
+            ++pos_;
+        }
+    }
+
+    bool parseAddSub(double& val, std::string& err) {
+        if (!parseMulDiv(val, err)) return false;
+        while (true) {
+            skipWs();
+            if (pos_ < src_.size() && (src_[pos_] == '+' || src_[pos_] == '-')) {
+                char op = src_[pos_++];
+                double rhs = 0.0;
+                if (!parseMulDiv(rhs, err)) return false;
+                val = (op == '+') ? (val + rhs) : (val - rhs);
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool parseMulDiv(double& val, std::string& err) {
+        if (!parsePower(val, err)) return false;
+        while (true) {
+            skipWs();
+            if (pos_ < src_.size() && (src_[pos_] == '*' || src_[pos_] == '/' || src_[pos_] == '%')) {
+                char op = src_[pos_++];
+                double rhs = 0.0;
+                if (!parsePower(rhs, err)) return false;
+                if (op == '*') {
+                    val *= rhs;
+                } else if (op == '/') {
+                    if (std::fabs(rhs) < 1e-18) {
+                        err = "Division by zero";
+                        return false;
+                    }
+                    val /= rhs;
+                } else {
+                    if (std::fabs(rhs) < 1e-18) {
+                        err = "Modulo by zero";
+                        return false;
+                    }
+                    val = std::fmod(val, rhs);
+                }
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool parsePower(double& val, std::string& err) {
+        if (!parseUnary(val, err)) return false;
+        skipWs();
+        if (pos_ < src_.size() && src_[pos_] == '^') {
+            ++pos_;
+            double exp = 0.0;
+            if (!parsePower(exp, err)) return false; // right-associative
+            val = std::pow(val, exp);
+        }
+        return true;
+    }
+
+    bool parseUnary(double& val, std::string& err) {
+        if (++depth_ > kMaxDepth) {
+            err = "Expression nesting too deep";
+            return false;
+        }
+        skipWs();
+        bool ok = false;
+        if (pos_ < src_.size() && src_[pos_] == '+') {
+            ++pos_;
+            ok = parseUnary(val, err);
+        } else if (pos_ < src_.size() && src_[pos_] == '-') {
+            ++pos_;
+            if (parseUnary(val, err)) {
+                val = -val;
+                ok = true;
+            }
+        } else {
+            ok = parsePrimary(val, err);
+        }
+        --depth_;
+        return ok;
+    }
+
+    bool parsePrimary(double& val, std::string& err) {
+        skipWs();
+        if (pos_ >= src_.size()) {
+            err = "Unexpected end of expression";
+            return false;
+        }
+        if (src_[pos_] == '(') {
+            ++pos_;
+            if (!parseAddSub(val, err)) return false;
+            skipWs();
+            if (pos_ >= src_.size() || src_[pos_] != ')') {
+                err = "Missing closing parenthesis ')'";
+                return false;
+            }
+            ++pos_;
+            return true;
+        }
+        size_t start = pos_;
+        bool hasDigit = false;
+        while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
+            hasDigit = true;
+            ++pos_;
+        }
+        if (pos_ < src_.size() && src_[pos_] == '.') {
+            ++pos_;
+            while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
+                hasDigit = true;
+                ++pos_;
+            }
+        }
+        if (!hasDigit) {
+            err = "Expected number near '" + std::string(src_.substr(start, 10)) + "'";
+            return false;
+        }
+        std::string numStr(src_.substr(start, pos_ - start));
+        try {
+            val = std::stod(numStr);
+        } catch (...) {
+            err = "Invalid number: " + numStr;
+            return false;
+        }
+        return true;
+    }
+};
+
+// ─── Pure C++ FIPS 180-4 SHA-256 ──────────────────────────────────────────────
+inline uint32_t rotr(uint32_t x, uint32_t n) noexcept {
+    return (x >> n) | (x << (32 - n));
+}
+
+// ─── Phase 1 Handlers ─────────────────────────────────────────────────────────
+LocalQueryResult handleCurrentTimeDate() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm localTm{};
+    std::tm utcTm{};
+    if (!safeLocalTime(t, localTm) || !safeGmTime(t, utcTm)) {
+        return {false, "Failed to read system clock.", "", ""};
+    }
+
+    std::ostringstream out;
+    out << "**Current Local Time:** " << std::put_time(&localTm, "%A, %Y-%m-%d %H:%M:%S") << "\n"
+        << "**UTC Time:** " << std::put_time(&utcTm, "%Y-%m-%d %H:%M:%S UTC") << "\n"
+        << "**ISO Week:** " << std::put_time(&localTm, "%V") << "\n"
+        << "**Unix Timestamp:** `" << static_cast<long long>(t) << "`";
+
+    std::ostringstream ctx;
+    ctx << "Local time: " << formatIso(localTm) << " | UTC: " << formatIso(utcTm)
+        << " | Epoch: " << static_cast<long long>(t);
+
+    return {true, out.str(), "Native C++: <chrono> system_clock + localtime/gmtime", ctx.str()};
+}
+
+LocalQueryResult handleWorldClock() {
+    struct ZoneInfo { const char* label; int offsetMinutes; };
+    static constexpr ZoneInfo kZones[] = {
+        {"UTC / GMT",             0},
+        {"London (GMT, base)",    0},
+        {"Berlin / Paris (CET)",  60},
+        {"India (IST)",           330},
+        {"Singapore (SGT)",       480},
+        {"Tokyo (JST)",           540},
+        {"Sydney (AEST)",         600},
+        {"New York (EST, base)", -300},
+        {"Los Angeles (PST, base)", -480},
+    };
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::ostringstream out;
+    out << "**World Clock** *(fixed standard UTC offsets — DST not applied)*:\n\n";
+    out << "| Zone | Date & Time | Offset |\n| :--- | :--- | :---: |\n";
+    for (const auto& z : kZones) {
+        std::time_t shifted = now + static_cast<std::time_t>(z.offsetMinutes * 60);
+        std::tm tmBuf{};
+        if (!safeGmTime(shifted, tmBuf)) continue;
+        const int sign = z.offsetMinutes >= 0 ? 1 : -1;
+        const int absM = std::abs(z.offsetMinutes);
+        std::ostringstream off;
+        off << "UTC" << (sign >= 0 ? "+" : "-")
+            << std::setw(2) << std::setfill('0') << (absM / 60) << ":"
+            << std::setw(2) << std::setfill('0') << (absM % 60);
+        out << "| " << z.label << " | " << formatIso(tmBuf) << " | `" << off.str() << "` |\n";
+    }
+    return {true, out.str(), "Native C++: <chrono> UTC offset math (no shell)", out.str()};
+}
+
+LocalQueryResult handleUnixTimestamp(const std::string& arg) {
+    const std::string trimmed = trim(arg);
+    if (trimmed.empty()) {
+        const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+        std::tm utcTm{};
+        (void)safeGmTime(now, utcTm);
+        std::ostringstream out;
+        out << "**Current Unix Timestamp:** `" << static_cast<long long>(now) << "`\n"
+            << "**UTC:** " << formatIso(utcTm) << " UTC";
+        return {true, out.str(), "Native C++: <chrono> system_clock epoch", out.str()};
+    }
+    // Check if numeric epoch
+    bool isDigits = true;
+    for (size_t i = 0; i < trimmed.size(); ++i) {
+        if (i == 0 && trimmed[i] == '-') continue;
+        if (!std::isdigit(static_cast<unsigned char>(trimmed[i]))) {
+            isDigits = false;
+            break;
+        }
+    }
+    if (isDigits) {
+        try {
+            long long val = std::stoll(trimmed);
+            // Auto-detect milliseconds
+            bool isMs = (std::llabs(val) > 100000000000LL);
+            std::time_t secs = static_cast<std::time_t>(isMs ? val / 1000LL : val);
+            std::tm utcTm{};
+            std::tm locTm{};
+            if (!safeGmTime(secs, utcTm) || !safeLocalTime(secs, locTm)) {
+                return {false, "Timestamp out of supported range.", "", ""};
+            }
+            std::ostringstream out;
+            out << "**Epoch:** `" << val << "`" << (isMs ? " *(ms)*" : " *(seconds)*") << "\n"
+                << "**UTC:** " << formatIso(utcTm) << " UTC\n"
+                << "**Local:** " << formatIso(locTm);
+            return {true, out.str(), "Native C++: gmtime/localtime conversion", out.str()};
+        } catch (...) {
+            return {false, "Invalid epoch timestamp.", "", ""};
+        }
+    }
+    return {false, "Pass a Unix timestamp integer (seconds or ms), or leave empty for current epoch.", "", ""};
+}
+
+int parseMonthName(std::string_view m) noexcept {
+    std::string l = toLowerAscii(m);
+    static constexpr const char* kShort[] = {
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "oct", "nov", "dec"
+    };
+    for (int i = 0; i < 12; ++i) {
+        if (l.starts_with(kShort[i])) return i + 1;
+    }
+    return 0;
+}
+
+LocalQueryResult handleDaysUntil(const std::string& arg) {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t tNow = std::chrono::system_clock::to_time_t(now);
+    std::tm curTm{};
+    if (!safeLocalTime(tNow, curTm)) {
+        return {false, "Failed to read local date.", "", ""};
+    }
+    curTm.tm_hour = 0; curTm.tm_min = 0; curTm.tm_sec = 0; curTm.tm_isdst = -1;
+    const std::time_t todayStart = std::mktime(&curTm);
+
+    std::tm targetTm{};
+    targetTm.tm_hour = 0; targetTm.tm_min = 0; targetTm.tm_sec = 0; targetTm.tm_isdst = -1;
+
+    std::string lower = toLowerAscii(trim(arg));
+    bool parsed = false;
+
+    if (lower.empty() || lower.find("new year") != std::string::npos) {
+        targetTm.tm_year = curTm.tm_year + 1;
+        targetTm.tm_mon = 0;
+        targetTm.tm_mday = 1;
+        parsed = true;
+    } else if (lower.size() >= 10 && lower[4] == '-' && lower[7] == '-') {
+        try {
+            int y = std::stoi(lower.substr(0, 4));
+            int m = std::stoi(lower.substr(5, 2));
+            int d = std::stoi(lower.substr(8, 2));
+            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                targetTm.tm_year = y - 1900;
+                targetTm.tm_mon = m - 1;
+                targetTm.tm_mday = d;
+                parsed = true;
+            }
+        } catch (...) {}
+    } else {
+        std::istringstream iss(lower);
+        std::string tok1, tok2, tok3;
+        if (iss >> tok1 >> tok2) {
+            int m = parseMonthName(tok1);
+            int d = 0;
+            try { d = std::stoi(tok2); } catch (...) {}
+            if (m >= 1 && d >= 1 && d <= 31) {
+                targetTm.tm_mon = m - 1;
+                targetTm.tm_mday = d;
+                if (iss >> tok3) {
+                    try { targetTm.tm_year = std::stoi(tok3) - 1900; } catch (...) { targetTm.tm_year = curTm.tm_year; }
+                } else {
+                    targetTm.tm_year = curTm.tm_year;
+                    std::time_t cand = std::mktime(&targetTm);
+                    if (cand < todayStart) targetTm.tm_year += 1;
+                }
+                parsed = true;
+            }
+        }
+    }
+
+    if (!parsed) {
+        return {false, "Use format `YYYY-MM-DD`, `Dec 31`, or `new year`.", "", ""};
+    }
+
+    const std::time_t targetTime = std::mktime(&targetTm);
+    const long long diffDays = std::llround(std::difftime(targetTime, todayStart) / 86400.0);
+    std::ostringstream targetStr;
+    targetStr << std::put_time(&targetTm, "%Y-%m-%d (%A)");
+
+    std::ostringstream out;
+    if (diffDays > 0) {
+        out << "**" << diffDays << " day" << (diffDays == 1 ? "" : "s") << "** until **" << targetStr.str() << "**.";
+    } else if (diffDays == 0) {
+        out << "**" << targetStr.str() << "** is **today**!";
+    } else {
+        out << "**" << targetStr.str() << "** was **" << (-diffDays) << " day" << ((-diffDays) == 1 ? "" : "s") << " ago**.";
+    }
+    return {true, out.str(), "Native C++: <chrono>/<ctime> calendar diff", out.str()};
+}
+
+LocalQueryResult handleCalculate(const std::string& arg) {
+    double val = 0.0;
+    std::string err;
+    if (!evaluateArithmetic(arg, val, err)) {
+        return {false, "Calculation error: " + err, "Native C++: recursive-descent math parser", ""};
+    }
+    std::ostringstream out;
+    out << "`" << trim(arg) << "` = **`" << formatNumberClean(val) << "`**";
+    return {true, out.str(), "Native C++: safe recursive-descent parser (no eval/shell)", out.str()};
+}
+
+LocalQueryResult handleConvertBase(const std::string& arg) {
+    std::string lower = toLowerAscii(trim(arg));
+    // Extract value token and target base
+    std::istringstream iss(lower);
+    std::string numTok, prep, targetTok;
+    if (!(iss >> numTok)) {
+        return {false, "Example: `0xff to dec`, `255 to hex`, `255 to bin`, `0b1010 to dec`.", "", ""};
+    }
+    iss >> prep;
+    if (!(iss >> targetTok)) {
+        targetTok = prep;
+    }
+
+    int srcBase = 10;
+    std::string digits = numTok;
+    if (digits.starts_with("0x")) { srcBase = 16; digits = digits.substr(2); }
+    else if (digits.starts_with("0b")) { srcBase = 2; digits = digits.substr(2); }
+    else if (digits.starts_with("0o")) { srcBase = 8; digits = digits.substr(2); }
+
+    unsigned long long value = 0;
+    try {
+        size_t consumed = 0;
+        value = std::stoull(digits, &consumed, srcBase);
+        if (consumed != digits.size()) {
+            return {false, "Invalid digits for detected base in `" + numTok + "`.", "", ""};
+        }
+    } catch (...) {
+        return {false, "Could not parse integer `" + numTok + "`.", "", ""};
+    }
+
+    std::string binStr;
+    if (value == 0) {
+        binStr = "0";
+    } else {
+        unsigned long long tmp = value;
+        while (tmp > 0) {
+            binStr.push_back((tmp & 1ULL) ? '1' : '0');
+            tmp >>= 1ULL;
+        }
+        std::reverse(binStr.begin(), binStr.end());
+    }
+
+    std::ostringstream hexSs, octSs;
+    hexSs << "0x" << std::uppercase << std::hex << value;
+    octSs << "0o" << std::oct << value;
+
+    std::ostringstream out;
+    out << "**Base Conversion** for `" << numTok << "`:\n"
+        << "- **Decimal:** `" << value << "`\n"
+        << "- **Hex:** `" << hexSs.str() << "`\n"
+        << "- **Binary:** `0b" << binStr << "`\n"
+        << "- **Octal:** `" << octSs.str() << "`";
+    return {true, out.str(), "Native C++: integer base conversion", out.str()};
+}
+
+LocalQueryResult handleConvertUnits(const std::string& arg) {
+    std::string lower = toLowerAscii(trim(arg));
+    std::istringstream iss(lower);
+    double val = 0.0;
+    std::string fromUnit, sep, toUnit;
+    if (!(iss >> val >> fromUnit)) {
+        return {false, "Example: `10 gb to mb`, `500 mb to gib`, `100 km to mi`, `37 c to f`.", "", ""};
+    }
+    if (iss >> sep) {
+        if (!(iss >> toUnit)) toUnit = sep;
+    }
+
+    auto byteScale = [](std::string_view u) -> double {
+        if (u == "b" || u == "byte" || u == "bytes") return 1.0;
+        if (u == "kb") return 1e3;
+        if (u == "mb") return 1e6;
+        if (u == "gb") return 1e9;
+        if (u == "tb") return 1e12;
+        if (u == "kib") return 1024.0;
+        if (u == "mib") return 1024.0 * 1024.0;
+        if (u == "gib") return 1024.0 * 1024.0 * 1024.0;
+        if (u == "tib") return 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        return 0.0;
+    };
+
+    double fromB = byteScale(fromUnit);
+    double toB = byteScale(toUnit);
+    if (fromB > 0.0 && toB > 0.0) {
+        double res = (val * fromB) / toB;
+        std::ostringstream out;
+        out << "`" << formatNumberClean(val) << " " << fromUnit << "` = **`"
+            << formatNumberClean(res) << " " << toUnit << "`**";
+        return {true, out.str(), "Native C++: unit conversion", out.str()};
+    }
+
+    double res = 0.0;
+    bool ok = true;
+    if ((fromUnit == "km" || fromUnit == "kilometers") && (toUnit == "mi" || toUnit == "miles")) res = val * 0.621371;
+    else if ((fromUnit == "mi" || fromUnit == "miles") && (toUnit == "km" || toUnit == "kilometers")) res = val * 1.60934;
+    else if ((fromUnit == "kg") && (toUnit == "lb" || toUnit == "lbs")) res = val * 2.20462;
+    else if ((fromUnit == "lb" || fromUnit == "lbs") && (toUnit == "kg")) res = val / 2.20462;
+    else if ((fromUnit == "c" || fromUnit == "celsius") && (toUnit == "f" || toUnit == "fahrenheit")) res = val * 9.0 / 5.0 + 32.0;
+    else if ((fromUnit == "f" || fromUnit == "fahrenheit") && (toUnit == "c" || toUnit == "celsius")) res = (val - 32.0) * 5.0 / 9.0;
+    else ok = false;
+
+    if (!ok) {
+        return {false, "Supported units: bytes (`b/kb/mb/gb/tb/kib/mib/gib/tib`), `km`↔`mi`, `kg`↔`lb`, `c`↔`f`.", "", ""};
+    }
+    std::ostringstream out;
+    out << "`" << formatNumberClean(val) << " " << fromUnit << "` = **`"
+        << formatNumberClean(res) << " " << toUnit << "`**";
+    return {true, out.str(), "Native C++: unit conversion", out.str()};
+}
+
+LocalQueryResult handleTextStats(const std::string& arg) {
+    size_t chars = arg.size();
+    size_t lines = arg.empty() ? 0 : 1;
+    size_t words = 0;
+    bool inWord = false;
+    for (unsigned char c : arg) {
+        if (c == '\n') ++lines;
+        if (std::isspace(c)) {
+            inWord = false;
+        } else if (!inWord) {
+            inWord = true;
+            ++words;
+        }
+    }
+    std::ostringstream out;
+    out << "**Text Statistics:**\n"
+        << "- **Characters:** `" << chars << "`\n"
+        << "- **Words:** `" << words << "`\n"
+        << "- **Lines:** `" << lines << "`";
+    return {true, out.str(), "Native C++: linear text scan", out.str()};
+}
+
+LocalQueryResult handleFormatJson(const std::string& arg) {
+    auto j = json::parse(arg, nullptr, false);
+    if (j.is_discarded()) {
+        return {false, "**Invalid JSON:** failed to parse input.", "Native C++: nlohmann/json parser", ""};
+    }
+    std::ostringstream out;
+    out << "**Valid JSON:**\n```json\n" << j.dump(2) << "\n```";
+    return {true, out.str(), "Native C++: nlohmann/json validate & pretty-print", ""};
+}
+
+} // namespace
+
+// ─── Public Policy Helpers ────────────────────────────────────────────────────
+LocalQueryPolicy parseLocalQueryPolicy(std::string_view value) noexcept {
+    std::string l = toLowerAscii(trim(value));
+    if (l == "auto") return LocalQueryPolicy::Auto;
+    if (l == "off" || l == "disabled" || l == "false") return LocalQueryPolicy::Off;
+    return LocalQueryPolicy::Ask;
+}
+
+std::string_view localQueryPolicyToId(LocalQueryPolicy policy) noexcept {
+    switch (policy) {
+        case LocalQueryPolicy::Auto: return "auto";
+        case LocalQueryPolicy::Off:  return "off";
+        case LocalQueryPolicy::Ask:  return "ask";
+    }
+    return "ask";
+}
+
+// ─── Predefined Quick Tasks Catalog ───────────────────────────────────────────
+const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
+    static const std::vector<LocalTaskSpec> kTasks = {
+        {LocalTaskId::CurrentTimeDate, "Date & Time", "Current Time & Date",
+         "what time is it", "Native C++: <chrono> system_clock + localtime/gmtime", false},
+        {LocalTaskId::WorldClock, "Date & Time", "World Clock (UTC/IST/EST/JST)",
+         "world clock", "Native C++: <chrono> fixed UTC offsets", false},
+        {LocalTaskId::UnixTimestamp, "Date & Time", "Unix Timestamp Now",
+         "unix timestamp", "Native C++: <chrono> system_clock epoch", false},
+        {LocalTaskId::DaysUntilDate, "Date & Time", "Days Until Date...",
+         "days until 2027-01-01", "Native C++: <chrono>/<ctime> calendar diff", true},
+
+        {LocalTaskId::GenerateUuid, "Utilities", "Generate UUID v4",
+         "generate uuid", "Native C++: std::random_device + mt19937_64", false},
+        {LocalTaskId::Calculate, "Utilities", "Calculate Expression...",
+         "calc (12 + 8) * 3.5", "Native C++: safe recursive-descent math parser", true},
+        {LocalTaskId::ConvertBase, "Utilities", "Convert Base (hex/bin/dec)...",
+         "0xff to dec", "Native C++: integer base conversion", true},
+        {LocalTaskId::ConvertUnits, "Utilities", "Convert Units (GB/km/°C)...",
+         "10 gb to mb", "Native C++: unit conversion", true},
+        {LocalTaskId::TextStats, "Utilities", "Count Words / Chars...",
+         "word count: ", "Native C++: linear text scan", true},
+        {LocalTaskId::Base64Encode, "Utilities", "Base64 Encode...",
+         "base64 encode: ", "Native C++: RFC 4648 Base64 encoder", true},
+        {LocalTaskId::Base64Decode, "Utilities", "Base64 Decode...",
+         "base64 decode: ", "Native C++: RFC 4648 Base64 decoder", true},
+        {LocalTaskId::FormatJson, "Utilities", "Format / Validate JSON...",
+         "format json: {\"a\":1}", "Native C++: nlohmann/json validate & pretty-print", true},
+        {LocalTaskId::Sha256Hash, "Utilities", "SHA-256 Hash...",
+         "sha256: ", "Native C++: FIPS 180-4 SHA-256", true},
+    };
+    return kTasks;
+}
+
+const LocalTaskSpec* findLocalTaskSpec(LocalTaskId id) noexcept {
+    for (const auto& t : getPredefinedLocalTasks()) {
+        if (t.id == id) return &t;
+    }
+    return nullptr;
+}
+
+// ─── Pure C++ Public Utilities ────────────────────────────────────────────────
+bool evaluateArithmetic(std::string_view expr, double& outValue, std::string& outError) {
+    ExprParser parser(expr);
+    return parser.parse(outValue, outError);
+}
+
+std::string base64Encode(std::string_view input) {
+    static constexpr char kAlphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i < input.size()) {
+        uint32_t a = static_cast<unsigned char>(input[i++]);
+        uint32_t b = (i < input.size()) ? static_cast<unsigned char>(input[i++]) : 0;
+        uint32_t c = (i < input.size()) ? static_cast<unsigned char>(input[i++]) : 0;
+        uint32_t triple = (a << 16) | (b << 8) | c;
+        out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+        out.push_back(kAlphabet[(triple >> 6) & 0x3F]);
+        out.push_back(kAlphabet[triple & 0x3F]);
+    }
+    const size_t mod = input.size() % 3;
+    if (mod == 1) {
+        out[out.size() - 1] = '=';
+        out[out.size() - 2] = '=';
+    } else if (mod == 2) {
+        out[out.size() - 1] = '=';
+    }
+    return out;
+}
+
+bool base64Decode(std::string_view input, std::string& out) {
+    out.clear();
+    auto decVal = [](unsigned char c) noexcept -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return 26 + (c - 'a');
+        if (c >= '0' && c <= '9') return 52 + (c - '0');
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+
+    std::array<int, 4> buf{};
+    int count = 0;
+    for (unsigned char c : input) {
+        if (std::isspace(c)) continue;
+        if (c == '=') {
+            if (count == 2) {
+                out.push_back(static_cast<char>((buf[0] << 2) | (buf[1] >> 4)));
+            } else if (count == 3) {
+                out.push_back(static_cast<char>((buf[0] << 2) | (buf[1] >> 4)));
+                out.push_back(static_cast<char>(((buf[1] & 0xF) << 4) | (buf[2] >> 2)));
+            }
+            return true;
+        }
+        int v = decVal(c);
+        if (v < 0) {
+            out.clear();
+            return false;
+        }
+        buf[static_cast<size_t>(count++)] = v;
+        if (count == 4) {
+            out.push_back(static_cast<char>((buf[0] << 2) | (buf[1] >> 4)));
+            out.push_back(static_cast<char>(((buf[1] & 0xF) << 4) | (buf[2] >> 2)));
+            out.push_back(static_cast<char>(((buf[2] & 0x3) << 6) | buf[3]));
+            count = 0;
+        }
+    }
+    if (count == 2) {
+        out.push_back(static_cast<char>((buf[0] << 2) | (buf[1] >> 4)));
+    } else if (count == 3) {
+        out.push_back(static_cast<char>((buf[0] << 2) | (buf[1] >> 4)));
+        out.push_back(static_cast<char>(((buf[1] & 0xF) << 4) | (buf[2] >> 2)));
+    } else if (count == 1) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+std::string generateUuidV4() {
+    static thread_local std::mt19937_64 rng{std::random_device{}()};
+    std::array<uint8_t, 16> bytes{};
+    uint64_t hi = rng();
+    uint64_t lo = rng();
+    for (int i = 0; i < 8; ++i) {
+        bytes[static_cast<size_t>(i)] = static_cast<uint8_t>((hi >> (i * 8)) & 0xFF);
+        bytes[static_cast<size_t>(i + 8)] = static_cast<uint8_t>((lo >> (i * 8)) & 0xFF);
+    }
+    bytes[6] = static_cast<uint8_t>((bytes[6] & 0x0F) | 0x40); // Version 4
+    bytes[8] = static_cast<uint8_t>((bytes[8] & 0x3F) | 0x80); // Variant 10xx
+
+    std::ostringstream ss;
+    ss << std::hex << std::setfill('0');
+    for (size_t i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) ss << '-';
+        ss << std::setw(2) << static_cast<int>(bytes[i]);
+    }
+    return ss.str();
+}
+
+std::string computeSha256Hex(std::string_view data) {
+    static constexpr uint32_t kK[64] = {
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+    };
+
+    std::vector<uint8_t> msg(data.begin(), data.end());
+    const uint64_t bitLen = static_cast<uint64_t>(msg.size()) * 8ULL;
+    msg.push_back(0x80u);
+    while ((msg.size() % 64) != 56) msg.push_back(0x00u);
+    for (int i = 7; i >= 0; --i) {
+        msg.push_back(static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFu));
+    }
+
+    uint32_t h[8] = {
+        0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
+        0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u
+    };
+
+    for (size_t chunk = 0; chunk < msg.size(); chunk += 64) {
+        uint32_t w[64]{};
+        for (int i = 0; i < 16; ++i) {
+            size_t j = chunk + static_cast<size_t>(i * 4);
+            w[i] = (static_cast<uint32_t>(msg[j]) << 24) |
+                   (static_cast<uint32_t>(msg[j + 1]) << 16) |
+                   (static_cast<uint32_t>(msg[j + 2]) << 8) |
+                   static_cast<uint32_t>(msg[j + 3]);
+        }
+        for (int i = 16; i < 64; ++i) {
+            uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i) {
+            uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t temp1 = hh + S1 + ch + kK[i] + w[i];
+            uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t temp2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + temp1;
+            d = c; c = b; b = a; a = temp1 + temp2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    std::ostringstream ss;
+    ss << std::hex << std::setfill('0');
+    for (uint32_t word : h) {
+        ss << std::setw(8) << word;
+    }
+    return ss.str();
+}
+
+// ─── Matcher (Zero Side Effects) ──────────────────────────────────────────────
+LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
+    LocalMatch none;
+    if (bypassExact) return none;
+
+    const std::string trimmed = trim(prompt);
+    if (trimmed.empty()) return none;
+    const std::string lower = toLowerAscii(trimmed);
+
+    auto makeMatch = [&](LocalTaskId id, MatchKind kind, std::string arg = "") -> LocalMatch {
+        LocalMatch m;
+        m.kind = kind;
+        m.taskId = id;
+        m.argument = std::move(arg);
+        if (const auto* spec = findLocalTaskSpec(id)) {
+            m.label = std::string(spec->label);
+            m.commandPreview = std::string(spec->commandPreview);
+        }
+        return m;
+    };
+
+    // Explicit command-style prefixes bypass suppression safely
+    if (lower.starts_with("base64 encode:") || lower.starts_with("base64 encode ")) {
+        std::string arg = lower.starts_with("base64 encode:")
+            ? trim(trimmed.substr(14)) : trim(trimmed.substr(14));
+        return makeMatch(LocalTaskId::Base64Encode, MatchKind::Exact, std::move(arg));
+    }
+    if (lower.starts_with("base64 decode:") || lower.starts_with("base64 decode ")) {
+        std::string arg = trim(trimmed.substr(14));
+        return makeMatch(LocalTaskId::Base64Decode, MatchKind::Exact, std::move(arg));
+    }
+    if (lower.starts_with("sha256:") || lower.starts_with("sha256 ")) {
+        return makeMatch(LocalTaskId::Sha256Hash, MatchKind::Exact, trim(trimmed.substr(7)));
+    }
+    if (lower.starts_with("format json:") || lower.starts_with("validate json:") || lower.starts_with("pretty json:")) {
+        size_t colon = trimmed.find(':');
+        return makeMatch(LocalTaskId::FormatJson, MatchKind::Exact, trim(trimmed.substr(colon + 1)));
+    }
+    if (lower.starts_with("word count:") || lower.starts_with("text stats:")) {
+        size_t colon = trimmed.find(':');
+        return makeMatch(LocalTaskId::TextStats, MatchKind::Exact, trim(trimmed.substr(colon + 1)));
+    }
+    if (lower.starts_with("calc ") || lower.starts_with("calculate ") || lower.starts_with("math ")) {
+        size_t sp = trimmed.find(' ');
+        return makeMatch(LocalTaskId::Calculate, MatchKind::Exact, trim(trimmed.substr(sp + 1)));
+    }
+
+    // Suppress natural-language matches when user clearly wants explanation/code generation
+    if (hasCodeOrExplainIntent(lower)) {
+        return none;
+    }
+
+    // World clock
+    if (containsWord(lower, "world clock") || containsWord(lower, "world time")) {
+        return makeMatch(LocalTaskId::WorldClock, MatchKind::Exact);
+    }
+
+    // UUID
+    if (containsWord(lower, "uuid") &&
+        (containsWord(lower, "generate") || containsWord(lower, "new") || containsWord(lower, "random") || lower == "uuid" || lower == "uuid v4")) {
+        return makeMatch(LocalTaskId::GenerateUuid, MatchKind::Exact);
+    }
+
+    // Unix timestamp
+    if (containsWord(lower, "unix timestamp") || containsWord(lower, "epoch time") || lower.starts_with("epoch ") || lower == "epoch") {
+        std::string arg;
+        if (lower.starts_with("epoch ")) arg = trim(trimmed.substr(6));
+        else if (lower.find("unix timestamp ") != std::string::npos) arg = extractAfterPrefix(trimmed, lower, "unix timestamp ");
+        return makeMatch(LocalTaskId::UnixTimestamp, MatchKind::Exact, std::move(arg));
+    }
+
+    // Days until
+    if (lower.starts_with("days until ") || lower.find("days until ") != std::string::npos) {
+        std::string arg = extractAfterPrefix(trimmed, lower, "days until ");
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::DaysUntilDate, kind, std::move(arg));
+    }
+
+    // Base conversion (e.g., "0xff to dec", "255 to hex", "0b1010 in dec")
+    if ((lower.starts_with("0x") || lower.starts_with("0b") || lower.starts_with("0o") ||
+         std::isdigit(static_cast<unsigned char>(lower[0]))) &&
+        (containsWord(lower, "to") || containsWord(lower, "in")) &&
+        (containsWord(lower, "hex") || containsWord(lower, "dec") || containsWord(lower, "decimal") ||
+         containsWord(lower, "bin") || containsWord(lower, "binary") || containsWord(lower, "oct") || containsWord(lower, "octal"))) {
+        return makeMatch(LocalTaskId::ConvertBase, MatchKind::Exact, trimmed);
+    }
+
+    // Unit conversion (e.g., "10 gb to mb", "100 km to mi", "37 c to f")
+    if (std::isdigit(static_cast<unsigned char>(lower[0])) &&
+        (containsWord(lower, "to") || containsWord(lower, "in")) &&
+        (containsWord(lower, "gb") || containsWord(lower, "mb") || containsWord(lower, "kb") ||
+         containsWord(lower, "tb") || containsWord(lower, "gib") || containsWord(lower, "mib") ||
+         containsWord(lower, "kib") || containsWord(lower, "km") || containsWord(lower, "mi") ||
+         containsWord(lower, "miles") || containsWord(lower, "kilometers") ||
+         containsWord(lower, "kg") || containsWord(lower, "lb") || containsWord(lower, "lbs") ||
+         containsWord(lower, "celsius") || containsWord(lower, "fahrenheit") ||
+         lower.find(" c to f") != std::string::npos || lower.find(" f to c") != std::string::npos ||
+         lower.find(" c in f") != std::string::npos || lower.find(" f in c") != std::string::npos)) {
+        return makeMatch(LocalTaskId::ConvertUnits, MatchKind::Exact, trimmed);
+    }
+
+    // Current date / time
+    const bool asksTime =
+        containsWord(lower, "current time") || containsWord(lower, "time now") ||
+        containsWord(lower, "what time is it") || containsWord(lower, "what's the time") ||
+        containsWord(lower, "whats the time") || lower == "time" || lower == "now" ||
+        containsWord(lower, "current date") || containsWord(lower, "date today") ||
+        containsWord(lower, "today's date") || containsWord(lower, "todays date") ||
+        containsWord(lower, "what date is it") || containsWord(lower, "what day is today") ||
+        containsWord(lower, "what is today") || containsWord(lower, "datetime now") ||
+        containsWord(lower, "current datetime") || lower == "date" || lower == "datetime";
+    if (asksTime) {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::CurrentTimeDate, kind);
+    }
+
+    return none;
+}
+
+// ─── Execution Dispatcher ─────────────────────────────────────────────────────
+LocalQueryResult executeLocalTask(const LocalMatch& match) {
+    switch (match.taskId) {
+        case LocalTaskId::CurrentTimeDate: return handleCurrentTimeDate();
+        case LocalTaskId::WorldClock:      return handleWorldClock();
+        case LocalTaskId::UnixTimestamp:   return handleUnixTimestamp(match.argument);
+        case LocalTaskId::DaysUntilDate:   return handleDaysUntil(match.argument);
+        case LocalTaskId::Calculate:       return handleCalculate(match.argument);
+        case LocalTaskId::ConvertBase:     return handleConvertBase(match.argument);
+        case LocalTaskId::ConvertUnits:    return handleConvertUnits(match.argument);
+        case LocalTaskId::TextStats:       return handleTextStats(match.argument);
+        case LocalTaskId::Base64Encode: {
+            std::string enc = base64Encode(match.argument);
+            return {true, "**Base64 Encoded:**\n```\n" + enc + "\n```",
+                    "Native C++: RFC 4648 Base64 encoder", enc};
+        }
+        case LocalTaskId::Base64Decode: {
+            std::string dec;
+            if (!base64Decode(match.argument, dec)) {
+                return {false, "Invalid Base64 input.", "Native C++: RFC 4648 Base64 decoder", ""};
+            }
+            return {true, "**Base64 Decoded:**\n```\n" + dec + "\n```",
+                    "Native C++: RFC 4648 Base64 decoder", dec};
+        }
+        case LocalTaskId::GenerateUuid: {
+            std::string id = generateUuidV4();
+            return {true, "**UUID v4:** `" + id + "`",
+                    "Native C++: std::random_device + mt19937_64", id};
+        }
+        case LocalTaskId::FormatJson: return handleFormatJson(match.argument);
+        case LocalTaskId::Sha256Hash: {
+            std::string hash = computeSha256Hex(match.argument);
+            return {true, "**SHA-256:** `" + hash + "`",
+                    "Native C++: FIPS 180-4 SHA-256", hash};
+        }
+        default:
+            return {false, "Local task is not implemented in this phase.", "", ""};
+    }
+}
+
+} // namespace ulwai::local

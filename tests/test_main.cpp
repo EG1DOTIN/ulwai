@@ -12,6 +12,7 @@
 #include "ulwai/GeminiClient.hpp"
 #include "ulwai/GroqClient.hpp"
 #include "ulwai/WebSearchRag.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
 
@@ -1304,6 +1305,104 @@ void testWebSearchRag() {
     std::cout << "[PASS] Web Search RAG tests passed." << std::endl;
 }
 
+void testLocalQuerySolver() {
+    std::cout << "[RUN] Testing LocalQuerySolver (Phase 1)..." << std::endl;
+
+    // 1. Predefined catalog integrity
+    const auto& tasks = ulwai::local::getPredefinedLocalTasks();
+    CHECK(!tasks.empty());
+    for (const auto& t : tasks) {
+        CHECK(t.id != ulwai::local::LocalTaskId::None);
+        CHECK(!t.category.empty());
+        CHECK(!t.label.empty());
+        CHECK(!t.samplePrompt.empty());
+        CHECK(!t.commandPreview.empty());
+    }
+
+    // 2. Policy parsing & Config persistence round-trip
+    CHECK(ulwai::local::parseLocalQueryPolicy("ask") == ulwai::local::LocalQueryPolicy::Ask);
+    CHECK(ulwai::local::parseLocalQueryPolicy("auto") == ulwai::local::LocalQueryPolicy::Auto);
+    CHECK(ulwai::local::parseLocalQueryPolicy("off") == ulwai::local::LocalQueryPolicy::Off);
+    CHECK(ulwai::local::parseLocalQueryPolicy("invalid") == ulwai::local::LocalQueryPolicy::Ask);
+    {
+        ulwai::Config cfg;
+        CHECK(cfg.local_query_policy == "ask");
+        cfg.local_query_policy = "auto";
+        CHECK(cfg.save());
+        ulwai::Config loaded;
+        CHECK(loaded.load());
+        CHECK(loaded.local_query_policy == "auto");
+        loaded.local_query_policy = "bogus";
+        CHECK(loaded.save());
+        ulwai::Config loadedInvalid;
+        CHECK(loadedInvalid.load());
+        CHECK(loadedInvalid.local_query_policy == "ask");
+    }
+
+    // 3. Label formatting for local engine
+    CHECK(ulwai::utils::formatAssistantLabel("local", "Native C++") == "Local System (Native C++)");
+
+    // 4. Matcher exact hits, ContextOnly, and false-positive suppression
+    using ulwai::local::MatchKind;
+    using ulwai::local::LocalTaskId;
+    CHECK(ulwai::local::matchLocalQuery("what time is it").kind == MatchKind::Exact);
+    CHECK(ulwai::local::matchLocalQuery("what time is it").taskId == LocalTaskId::CurrentTimeDate);
+    CHECK(ulwai::local::matchLocalQuery("world clock").taskId == LocalTaskId::WorldClock);
+    CHECK(ulwai::local::matchLocalQuery("unix timestamp").taskId == LocalTaskId::UnixTimestamp);
+    CHECK(ulwai::local::matchLocalQuery("days until 2027-01-01").taskId == LocalTaskId::DaysUntilDate);
+    CHECK(ulwai::local::matchLocalQuery("generate uuid").taskId == LocalTaskId::GenerateUuid);
+    CHECK(ulwai::local::matchLocalQuery("calc (2+3)*4").taskId == LocalTaskId::Calculate);
+    CHECK(ulwai::local::matchLocalQuery("0xff to dec").taskId == LocalTaskId::ConvertBase);
+    CHECK(ulwai::local::matchLocalQuery("10 gb to mb").taskId == LocalTaskId::ConvertUnits);
+    CHECK(ulwai::local::matchLocalQuery("37 c to f").taskId == LocalTaskId::ConvertUnits);
+    CHECK(ulwai::local::matchLocalQuery("base64 encode: hi").taskId == LocalTaskId::Base64Encode);
+    CHECK(ulwai::local::matchLocalQuery("format json: {\"a\":1}").taskId == LocalTaskId::FormatJson);
+    CHECK(ulwai::local::matchLocalQuery("sha256: abc").taskId == LocalTaskId::Sha256Hash);
+    CHECK(ulwai::local::matchLocalQuery("what time is it and suggest a snack").kind == MatchKind::ContextOnly);
+    CHECK(ulwai::local::matchLocalQuery("explain time complexity in C++").kind == MatchKind::None);
+    CHECK(ulwai::local::matchLocalQuery("write python script for current time").kind == MatchKind::None);
+    CHECK(ulwai::local::matchLocalQuery("what time is it", true).kind == MatchKind::None);
+
+    // 5. Pure C++ arithmetic precedence & division-by-zero protection
+    double val = 0.0;
+    std::string err;
+    CHECK(ulwai::local::evaluateArithmetic("(2 + 3) * 4 - 6 / 2", val, err) && val == 17.0);
+    CHECK(ulwai::local::evaluateArithmetic("2 ^ 10", val, err) && val == 1024.0);
+    CHECK(!ulwai::local::evaluateArithmetic("5 / 0", val, err));
+
+    // 6. Base64 round-trip & invalid input
+    std::string enc = ulwai::local::base64Encode("ULWAI C++20!");
+    std::string dec;
+    CHECK(ulwai::local::base64Decode(enc, dec) && dec == "ULWAI C++20!");
+    CHECK(!ulwai::local::base64Decode("!!!invalid!!!", dec));
+
+    // 7. UUID v4 format check
+    std::string uuid = ulwai::local::generateUuidV4();
+    CHECK(uuid.size() == 36);
+    CHECK(uuid[8] == '-' && uuid[13] == '-' && uuid[18] == '-' && uuid[23] == '-');
+    CHECK(uuid[14] == '4');
+
+    // 8. SHA-256 NIST vector ("abc")
+    CHECK(ulwai::local::computeSha256Hex("abc") ==
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    // 9. Execution sanity checks (JSON valid/invalid, time, base, units, text stats)
+    auto timeRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("what time is it"));
+    CHECK(timeRes.ok && !timeRes.output.empty() && !timeRes.commandPreview.empty());
+    auto jsonOk = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("format json: {\"k\":1}"));
+    CHECK(jsonOk.ok && jsonOk.output.find("\"k\": 1") != std::string::npos);
+    auto jsonBad = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("format json: {bad}"));
+    CHECK(!jsonBad.ok);
+    auto unitRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("10 gb to mb"));
+    CHECK(unitRes.ok && unitRes.output.find("10000") != std::string::npos);
+    auto tempRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("0 c to f"));
+    CHECK(tempRes.ok && tempRes.output.find("32") != std::string::npos);
+    auto statsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("word count: one two three"));
+    CHECK(statsRes.ok && statsRes.output.find("3") != std::string::npos);
+
+    std::cout << "[PASS] LocalQuerySolver (Phase 1) tests passed." << std::endl;
+}
+
 int main() {
     ScopedTestConfigDir isolatedConfig;
     std::cout << "=================================================" << std::endl;
@@ -1320,6 +1419,7 @@ int main() {
     testSemanticVersionAndUpdates();
     testLoggingAndCrashHandling();
     testWebSearchRag();
+    testLocalQuerySolver();
 
     if (g_failedChecks > 0) {
         std::cerr << "\n>>> TEST SUITE FAILED: " << g_failedChecks << " check(s) failed. <<<" << std::endl;

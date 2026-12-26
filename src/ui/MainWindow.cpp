@@ -28,6 +28,7 @@
  */
 
 #include "ulwai/ui/MainWindow.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/WebSearchRag.hpp"
 #include "ulwai/ui/UiStyles.hpp"
 #include "ulwai/ui/SettingsDialog.hpp"
@@ -44,6 +45,7 @@
 #include <QFileDialog>
 #include <QAbstractItemView>
 #include <QMessageBox>
+#include <QMenu>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QUrl>
@@ -222,7 +224,8 @@ enum class UiIconKind {
     Globe,
     ExternalLink,
     Clipboard,
-    Paperclip
+    Paperclip,
+    Bolt
 };
 
 QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), int px = 22) {
@@ -288,6 +291,17 @@ QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), i
             path.quadTo(s * 0.93, s * 0.27, s * 0.79, s * 0.41);
             path.lineTo(s * 0.46, s * 0.73);
             p.drawPath(path);
+            break;
+        }
+        case UiIconKind::Bolt: {
+            QPolygonF bolt;
+            bolt << QPointF(s * 0.58, s * 0.10)
+                 << QPointF(s * 0.22, s * 0.54)
+                 << QPointF(s * 0.49, s * 0.54)
+                 << QPointF(s * 0.40, s * 0.90)
+                 << QPointF(s * 0.78, s * 0.44)
+                 << QPointF(s * 0.51, s * 0.44);
+            p.drawPolygon(bolt);
             break;
         }
     }
@@ -490,6 +504,15 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     if (attachBtn_) {
         attachBtn_->setFixedSize(iconBtnSz, iconBtnSz);
         attachBtn_->setIconSize(iconGlyphSz);
+    }
+    if (quickTasksBtn_) {
+        quickTasksBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        quickTasksBtn_->setIconSize(iconGlyphSz);
+    }
+    if (emptyQuickTasksBtn_) {
+        emptyQuickTasksBtn_->setIconSize(QSize(std::clamp(scalePx(16, clamped), 14, 22),
+                                               std::clamp(scalePx(16, clamped), 14, 22)));
+        emptyQuickTasksBtn_->setFixedHeight(std::clamp(scalePx(34, clamped), 28, 46));
     }
     if (webSearchCheckBox_) {
         webSearchCheckBox_->setIconSize(iconGlyphSz);
@@ -756,6 +779,28 @@ void MainWindow::setupUi() {
     });
     chatLayout->addWidget(chatView_, 1);
 
+    // Centered Quick Tasks bar shown only in an empty New Chat session
+    emptyQuickTasksBar_ = new QWidget(chatContainer);
+    emptyQuickTasksBar_->setObjectName("emptyQuickTasksBar");
+    auto* emptyBarLayout = new QHBoxLayout(emptyQuickTasksBar_);
+    emptyBarLayout->setContentsMargins(16, 4, 16, 6);
+    emptyBarLayout->addStretch();
+    emptyQuickTasksBtn_ = new QPushButton("Quick Tasks  ▾", emptyQuickTasksBar_);
+    emptyQuickTasksBtn_->setObjectName("compactIconBtn");
+    emptyQuickTasksBtn_->setIcon(makeVectorIcon(UiIconKind::Bolt, QColor("#10a37f"), 24));
+    emptyQuickTasksBtn_->setIconSize(QSize(16, 16));
+    emptyQuickTasksBtn_->setCursor(Qt::PointingHandCursor);
+    emptyQuickTasksBtn_->setToolTip("Pick an offline, read-only local task (0 tokens, <1 ms)");
+    emptyQuickTasksBtn_->setStyleSheet(
+        "QPushButton { padding: 6px 16px; border: 1px solid #3f3f46; border-radius: 16px; background-color: #202026; color: #f4f4f5; font-weight: 600; }"
+        "QPushButton:hover { border-color: #10a37f; background-color: #27272a; }");
+    connect(emptyQuickTasksBtn_, &QPushButton::clicked, this, [this]() {
+        onQuickTasksMenuRequested(emptyQuickTasksBtn_);
+    });
+    emptyBarLayout->addWidget(emptyQuickTasksBtn_);
+    emptyBarLayout->addStretch();
+    chatLayout->addWidget(emptyQuickTasksBar_);
+
     // Keyboard Shortcuts for Font Zoom (Scales both left sidebar and right chat)
     auto* zoomInAct = new QAction(this);
     zoomInAct->setShortcuts({QKeySequence::ZoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal)});
@@ -898,6 +943,19 @@ void MainWindow::setupUi() {
     connect(attachBtn_, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
     controlRow->addWidget(attachBtn_);
 
+    quickTasksBtn_ = new QPushButton(inputContainer);
+    quickTasksBtn_->setIcon(makeVectorIcon(UiIconKind::Bolt, QColor("#10a37f"), 24));
+    quickTasksBtn_->setIconSize(QSize(20, 20));
+    quickTasksBtn_->setObjectName("compactIconBtn");
+    quickTasksBtn_->setFixedSize(34, 34);
+    quickTasksBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    quickTasksBtn_->setAccessibleName("Quick Local Tasks");
+    quickTasksBtn_->setToolTip("Quick local tasks (offline, read-only, 0 API tokens)");
+    connect(quickTasksBtn_, &QPushButton::clicked, this, [this]() {
+        onQuickTasksMenuRequested(quickTasksBtn_);
+    });
+    controlRow->addWidget(quickTasksBtn_);
+
     attachmentLabel_ = new QLabel("", inputContainer);
     attachmentLabel_->setObjectName("attachmentLabel");
     attachmentLabel_->setVisible(false);
@@ -957,9 +1015,57 @@ AssistantMode MainWindow::getSelectedMode() const noexcept {
     return AssistantMode::Chat;
 }
 
+void MainWindow::updateQuickTasksBarVisibility() {
+    if (!emptyQuickTasksBar_) return;
+    emptyQuickTasksBar_->setVisible(conversation_.currentSession().messages.empty());
+}
+
 void MainWindow::refreshActiveSessionView() {
     chatView_->renderSession(conversation_.currentSession());
     sidebar_->selectSession(conversation_.currentSession().id);
+    updateQuickTasksBarVisibility();
+}
+
+void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
+    QMenu menu(this);
+    menu.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+    std::string_view lastCat;
+    QMenu* currentSub = nullptr;
+    for (const auto& spec : local::getPredefinedLocalTasks()) {
+        if (spec.category != lastCat) {
+            lastCat = spec.category;
+            currentSub = menu.addMenu(QString::fromUtf8(spec.category.data(), static_cast<int>(spec.category.size())));
+            currentSub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(spec.label.data(), static_cast<int>(spec.label.size()));
+        QAction* act = (currentSub ? currentSub : &menu)->addAction(title);
+        act->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
+        const auto id = spec.id;
+        connect(act, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+    }
+    if (anchor) {
+        menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));
+    } else {
+        menu.exec(QCursor::pos());
+    }
+}
+
+void MainWindow::onQuickTaskSelected(local::LocalTaskId taskId) {
+    const auto* spec = local::findLocalTaskSpec(taskId);
+    if (!spec) return;
+    const QString sample = QString::fromUtf8(spec->samplePrompt.data(), static_cast<int>(spec->samplePrompt.size()));
+    if (spec->needsInput) {
+        if (promptInput_) {
+            promptInput_->setPlainText(sample);
+            promptInput_->setFocus();
+            QTextCursor cursor = promptInput_->textCursor();
+            cursor.movePosition(QTextCursor::End);
+            promptInput_->setTextCursor(cursor);
+        }
+        statusBar()->showMessage("Edit the input and press Enter to run locally.", 3500);
+        return;
+    }
+    submitPromptInternal(sample, AssistantMode::Chat);
 }
 
 void MainWindow::onSendClicked() {
@@ -987,11 +1093,78 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
     if (isGenerating_) return;
 
     std::string fullPrompt = promptText.toStdString();
+    std::string sys = config_.system_prompt;
+
+    const auto localPolicy = local::parseLocalQueryPolicy(config_.local_query_policy);
+    if (mode == AssistantMode::Chat && localPolicy != local::LocalQueryPolicy::Off) {
+        const std::string matchText = webQueryOverride.trimmed().isEmpty()
+            ? fullPrompt : webQueryOverride.trimmed().toStdString();
+        auto localMatch = local::matchLocalQuery(matchText, false);
+        if (localMatch.kind != local::MatchKind::None) {
+            bool approved = (localPolicy == local::LocalQueryPolicy::Auto);
+            if (!approved) {
+                QMessageBox dlg(this);
+                dlg.setWindowTitle("Local System Task — Permission Required");
+                dlg.setIcon(QMessageBox::Question);
+                dlg.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+                dlg.setText(QString("<b>%1</b>").arg(QString::fromStdString(localMatch.label)));
+                dlg.setInformativeText(
+                    QString("This read-only local query can be answered offline without sending data to an AI API.\n\n"
+                            "Will execute:\n  %1\n\n"
+                            "You can change this default in Settings → Parameters.")
+                        .arg(QString::fromStdString(localMatch.commandPreview)));
+                QPushButton* allowOnceBtn = dlg.addButton("Allow Once", QMessageBox::AcceptRole);
+                QPushButton* alwaysAllowBtn = dlg.addButton("Always Allow", QMessageBox::YesRole);
+                QPushButton* forwardShellBtn = dlg.addButton("Forward to AI (Shell Mode)", QMessageBox::ActionRole);
+                dlg.addButton("Cancel", QMessageBox::RejectRole);
+                dlg.setDefaultButton(allowOnceBtn);
+                dlg.exec();
+
+                if (dlg.clickedButton() == allowOnceBtn) {
+                    approved = true;
+                } else if (dlg.clickedButton() == alwaysAllowBtn) {
+                    approved = true;
+                    config_.local_query_policy = "auto";
+                    (void)config_.save();
+                    statusBar()->showMessage("Local task policy set to Always Allow (change in Settings).", 4000);
+                } else if (dlg.clickedButton() == forwardShellBtn) {
+                    mode = AssistantMode::Shell;
+                    if (modeShellRadio_) modeShellRadio_->setChecked(true);
+                } else {
+                    statusBar()->showMessage("Local task cancelled.", 2500);
+                    return;
+                }
+            }
+            if (approved) {
+                auto localRes = local::executeLocalTask(localMatch);
+                if (localMatch.kind == local::MatchKind::Exact) {
+                    conversation_.addMessage(Role::User, fullPrompt, false);
+                    chatView_->appendMessage(conversation_.currentSession().messages.back());
+                    conversation_.addMessage(Role::Assistant, localRes.output, false, "", false, "local", localRes.commandPreview);
+                    chatView_->appendMessage(conversation_.currentSession().messages.back());
+                    sidebar_->refreshSessions();
+                    sidebar_->selectSession(conversation_.currentSession().id);
+                    updateQuickTasksBarVisibility();
+                    updateMemoryUsageLabel();
+                    statusBar()->showMessage(
+                        QString("Answered locally (0 tokens): %1").arg(QString::fromStdString(localRes.commandPreview)),
+                        4000);
+                    return;
+                }
+                if (localRes.ok && !localRes.contextSnippet.empty()) {
+                    if (!sys.empty()) sys += "\n\n";
+                    sys += "[Live Local Context]\n" + localRes.contextSnippet + "\n[/Live Local Context]";
+                }
+            }
+        }
+    }
+
     bool isShell = (mode == AssistantMode::Shell);
 
     conversation_.addMessage(Role::User, fullPrompt, isShell);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->selectSession(conversation_.currentSession().id);
+    updateQuickTasksBarVisibility();
 
     std::string engine = engineSelector_->currentData().toString().toStdString();
     auto client = ConversationManager::createClient(engine, config_);
@@ -1000,7 +1173,6 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
         return;
     }
 
-    std::string sys = config_.system_prompt;
     if (mode == AssistantMode::Shell) {
         sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
               ". Respond with ONLY the exact single-line raw shell command that works on this system. "

@@ -28,6 +28,7 @@
  */
 
 #include "ulwai/cli/CliRunner.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/WebSearchRag.hpp"
 #include "ulwai/Platform.hpp"
 #include "ulwai/Utils.hpp"
@@ -59,6 +60,7 @@ void CliRunner::printHelp() const {
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
               << "  -w, --web             Web Search RAG: retrieve live sources with BM25 citations\n"
               << "  --web-source <src>    Search source (auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng)\n"
+              << "  --local-policy <mode> Offline local query policy: ask (default), auto, or off\n"
               << "  -f <file>             Attach file content as context with your query\n"
               << "  --system <prompt>     Custom system prompt / instructions\n"
               << "  --api-key <key>       API key (overrides saved config)\n"
@@ -123,6 +125,8 @@ int CliRunner::run(int argc, char* argv[]) {
         } else if (arg == "--web-source" && i + 1 < argc) {
             config_.web_search_provider = std::string(rag::searchProviderToId(rag::parseSearchProvider(argv[++i])));
             webSearch = true;
+        } else if (arg == "--local-policy" && i + 1 < argc) {
+            config_.local_query_policy = std::string(local::localQueryPolicyToId(local::parseLocalQueryPolicy(argv[++i])));
         } else if (arg == "-f" && i + 1 < argc) {
             filePath = argv[++i];
         } else if (arg == "--system" && i + 1 < argc) {
@@ -200,6 +204,45 @@ int CliRunner::executeSinglePrompt(
     const std::string& webQuery)
 {
     std::string sys = systemPrompt;
+    const auto localPolicy = local::parseLocalQueryPolicy(config_.local_query_policy);
+    if (localPolicy != local::LocalQueryPolicy::Off) {
+        const std::string& matchText = webQuery.empty() ? prompt : webQuery;
+        auto localMatch = local::matchLocalQuery(matchText, isShellMode || isCodeMode);
+        if (localMatch.kind != local::MatchKind::None) {
+            bool approved = (localPolicy == local::LocalQueryPolicy::Auto);
+            if (!approved) {
+                std::cout << "\033[1;36m[Local Task]\033[0m " << localMatch.label << "\n"
+                          << "Will execute: \033[1;37m" << localMatch.commandPreview << "\033[0m\n"
+                          << "Execute? [y=Allow / s=Forward to AI Shell Mode / N=Cancel]: " << std::flush;
+                std::string ans;
+                std::getline(std::cin, ans);
+                if (!ans.empty() && (ans[0] == 'y' || ans[0] == 'Y')) {
+                    approved = true;
+                } else if (!ans.empty() && (ans[0] == 's' || ans[0] == 'S')) {
+                    isShellMode = true;
+                    isCodeMode = false;
+                } else {
+                    std::cout << "Local task cancelled.\n";
+                    return 0;
+                }
+            }
+            if (approved) {
+                auto localRes = local::executeLocalTask(localMatch);
+                if (localMatch.kind == local::MatchKind::Exact) {
+                    const std::string header = "Local System · " + localRes.commandPreview;
+                    std::cout << "\033[1;32m[" << header << "]\033[0m\n" << localRes.output << "\n";
+                    conversation_.addMessage(Role::User, prompt);
+                    conversation_.addMessage(Role::Assistant, localRes.output, false, "", false, "local", localRes.commandPreview);
+                    return localRes.ok ? 0 : 1;
+                }
+                if (localRes.ok && !localRes.contextSnippet.empty()) {
+                    if (!sys.empty()) sys += "\n\n";
+                    sys += "[Live Local Context]\n" + localRes.contextSnippet + "\n[/Live Local Context]";
+                }
+            }
+        }
+    }
+
     if (isShellMode) {
         sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
               ". Respond with ONLY the exact single-line raw shell command that works on this system. "
@@ -292,7 +335,7 @@ int CliRunner::executeSinglePrompt(
 int CliRunner::runInteractive() {
     std::cout << "\033[1;36m=== " << config_.app_name << " Interactive Terminal Session ===\033[0m\n"
               << "Type your prompt and press Enter.\n"
-              << "Commands: /new (new chat), /engine <name>, /model <name>, /web [on|off|<src>], /clear, /exit\n\n";
+              << "Commands: /new, /engine <name>, /model <name>, /web [on|off|<src>], /local [ask|auto|off], /tasks, /clear, /exit\n\n";
 
     conversation_.newSession("Terminal Session");
     std::string currentEngine = config_.default_engine;
@@ -378,6 +421,79 @@ int CliRunner::runInteractive() {
                       << " (source: " << config_.web_search_provider << ")\n\n";
             continue;
         }
+        if (line == "/tasks") {
+            std::string_view lastCat;
+            std::cout << "\033[1;36mPredefined Offline Local Tasks (read-only):\033[0m\n";
+            for (const auto& t : local::getPredefinedLocalTasks()) {
+                if (t.category != lastCat) {
+                    lastCat = t.category;
+                    std::cout << "\n  \033[1m" << t.category << "\033[0m\n";
+                }
+                std::cout << "    • " << t.label << "  →  \"" << t.samplePrompt << "\"\n"
+                          << "      \033[2m(" << t.commandPreview << ")\033[0m\n";
+            }
+            std::cout << "\n";
+            continue;
+        }
+        if (line == "/local" || line.starts_with("/local ")) {
+            std::string arg = (line.size() > 7) ? line.substr(7) : "";
+            auto s = arg.find_first_not_of(" \t\r\n");
+            auto e = arg.find_last_not_of(" \t\r\n");
+            arg = (s == std::string::npos) ? "" : arg.substr(s, e - s + 1);
+            if (!arg.empty()) {
+                auto pol = local::parseLocalQueryPolicy(arg);
+                config_.local_query_policy = std::string(local::localQueryPolicyToId(pol));
+                (void)config_.save();
+            }
+            std::cout << "Local query policy: " << config_.local_query_policy << "\n\n";
+            continue;
+        }
+
+        std::string sys = config_.system_prompt;
+        bool forwardShellMode = false;
+        const auto localPolicy = local::parseLocalQueryPolicy(config_.local_query_policy);
+        if (localPolicy != local::LocalQueryPolicy::Off) {
+            auto localMatch = local::matchLocalQuery(line, false);
+            if (localMatch.kind != local::MatchKind::None) {
+                bool approved = (localPolicy == local::LocalQueryPolicy::Auto);
+                if (!approved) {
+                    std::cout << "\033[1;36m[Local Task]\033[0m " << localMatch.label << "\n"
+                              << "Will execute: \033[1;37m" << localMatch.commandPreview << "\033[0m\n"
+                              << "Execute? [y=Allow / s=Forward to AI Shell Mode / N=Cancel]: " << std::flush;
+                    std::string ans;
+                    std::getline(std::cin, ans);
+                    if (!ans.empty() && (ans[0] == 'y' || ans[0] == 'Y')) {
+                        approved = true;
+                    } else if (!ans.empty() && (ans[0] == 's' || ans[0] == 'S')) {
+                        forwardShellMode = true;
+                    } else {
+                        std::cout << "Local task cancelled.\n\n";
+                        continue;
+                    }
+                }
+                if (approved) {
+                    auto localRes = local::executeLocalTask(localMatch);
+                    if (localMatch.kind == local::MatchKind::Exact) {
+                        std::cout << "\033[1;32m[Local System · " << localRes.commandPreview << "]\033[0m\n"
+                                  << localRes.output << "\n\n";
+                        conversation_.addMessage(Role::User, line);
+                        conversation_.addMessage(Role::Assistant, localRes.output, false, "", false, "local", localRes.commandPreview);
+                        continue;
+                    }
+                    if (localRes.ok && !localRes.contextSnippet.empty()) {
+                        if (!sys.empty()) sys += "\n\n";
+                        sys += "[Live Local Context]\n" + localRes.contextSnippet + "\n[/Live Local Context]";
+                    }
+                }
+            }
+        }
+
+        if (forwardShellMode) {
+            (void)executeSinglePrompt(line, currentEngine, sys, true, false, webSearchEnabled, line);
+            std::cout << "\n";
+            continue;
+        }
+
         conversation_.addMessage(Role::User, line);
         auto client = ConversationManager::createClient(currentEngine, config_);
         if (!client) {
@@ -385,7 +501,6 @@ int CliRunner::runInteractive() {
             continue;
         }
 
-        std::string sys = config_.system_prompt;
         std::string sourcesFooter;
         if (webSearchEnabled) {
             rag::WebSearchOptions webOpts;
