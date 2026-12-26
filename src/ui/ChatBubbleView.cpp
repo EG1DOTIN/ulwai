@@ -103,7 +103,7 @@ QString ChatBubbleView::formatMessageHtml(const ChatMessage& msg, size_t message
     if (msg.role == Role::User) {
         html.append("<div class='message-row user-row'>");
         html.append("<div class='avatar-label avatar-user'><span class='avatar-icon'>👤</span> You <span class='time-label'>" +
-                    QString::fromStdString(msg.timestamp) + "</span></div>");
+                    QString::fromStdString(utils::escapeHtml(msg.timestamp)) + "</span></div>");
         html.append("<div class='user-text'>" + QString::fromStdString(utils::markdownToHtml(msg.content, codeOffset, &currentCodeBlocks_)) + "</div>");
         html.append("</div>");
     } else if (msg.role == Role::Assistant) {
@@ -177,7 +177,8 @@ void ChatBubbleView::renderFromCache() {
         html.append("<div style='text-align: center; margin-top: 80px; color: #71717a;'>");
         html.append("<h2 style='color: #d4d4d8;'>How can I help you today?</h2>");
         html.append("<p style='color: #a1a1aa;'>ULWAI is an ultra-lightweight native C++20 AI assistant (~40–90 MB typical RAM).</p>");
-        html.append("<p style='font-size: 11px; color: #52525b; margin-top: 12px;'>Tip: Use Ctrl + Mouse Scroll to zoom in/out.</p>");
+        html.append("<p style='font-size: " + QString::number(std::max(10, scalePx(11, fontSize_))) +
+                    "px; color: #71717a; margin-top: 12px;'>Tip: Use Ctrl + Mouse Scroll to zoom in/out.</p>");
         html.append("</div>");
         html.append("</body></html>");
         setHtml(html);

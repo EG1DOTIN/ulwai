@@ -272,7 +272,50 @@ Example `config.json`:
 
 ---
 
-## 6. Removed Non-Free Providers
+## 6. Web Search RAG & Manual Context
+
+ULWAI includes an opt-in, zero-dependency **Web Search RAG** module (`include/ulwai/WebSearchRag.hpp`) using `libcurl`, overlapping word-boundary chunking, Okapi BM25 ranking (`k1=1.5`, `b=0.75`), and clickable `[1]`/`[2]` source citations. It has **0 ms / 0 byte overhead** when disabled.
+
+### Supported Search Sources
+
+| Source ID | Endpoint / Env Override | Key Required? | Notes |
+| :--- | :--- | :---: | :--- |
+| **`auto`** (default) | — | No | Uses `Tavily` if `TAVILY_API_KEY` is set, else `SearXNG` if `SEARXNG_URL` is set, else runs **DuckDuckGo IA + Wikipedia + Stack Overflow** in parallel. |
+| **`duckduckgo`** | `DDG_IA_ENDPOINT` (`https://api.duckduckgo.com/`) | No | Instant Answer summaries, definitions, and related topics. |
+| **`wikipedia`** | `WIKIPEDIA_API_ENDPOINT` (`https://en.wikipedia.org/w/api.php`) | No | Official MediaWiki JSON search API. |
+| **`stackoverflow`** | `STACKEXCHANGE_API_ENDPOINT` (`https://api.stackexchange.com/2.3/search/advanced`) | No | Programming Q&A search with score, answer count, and tags. |
+| **`tavily`** | `TAVILY_API_KEY`, `TAVILY_ENDPOINT` (`https://api.tavily.com/search`) | Yes | 1,000 free credits/month, **no billing card** (`app.tavily.com`). |
+| **`searxng`** | `SEARXNG_URL` (e.g., `http://localhost:8080`) | No | Self-hosted Docker metasearch (`format=json` enabled), free and unlimited. |
+
+### CLI Usage
+
+```bash
+# Auto parallel keyless search
+ulwai-cli --web -m gemini "c++20 ranges"
+
+# Pin a specific source (aliases: ddg, wiki, so)
+ulwai-cli --web-source stackoverflow "std::span usage"
+
+# Optional: enable full live web search with Tavily (card-free)
+export TAVILY_API_KEY="tvly-..."
+ulwai-cli --web -m groq "Latest C++26 reflection status"
+
+# Optional: use self-hosted SearXNG
+export SEARXNG_URL="http://localhost:8080"
+ulwai-cli --web -m openrouter "Linux kernel LTS release"
+```
+
+In REPL mode (`ulwai-cli --cli`), toggle or switch sources with `/web on`, `/web off`, or `/web <source>`.
+
+### Desktop GUI & Zero-RAM Manual Browser Workflow
+
+1. Toggle the **`🌐`** checkbox (turns green when enabled) and pick a source from the dropdown next to it.
+2. For queries needing full JS/browser access, click **`↗`** (opens your prompt in your default system browser — 0 MB extra RAM), copy text or a page URL, click **`📋`** to attach it for BM25 RAG, and press **Send**.
+3. Click **`↻`** in the top bar anytime to force a full layout refresh after large zoom changes.
+
+---
+
+## 7. Removed Non-Free Providers
 
 The following providers were removed from ULWAI because they no longer offer card-free API access:
 
@@ -285,7 +328,7 @@ If your existing `~/.config/ulwai/config.json` still contains `"huggingface"` or
 
 ---
 
-## 7. Quick Troubleshooting
+## 8. Quick Troubleshooting
 
 | Error / Status | Likely Cause | Fix |
 | :--- | :--- | :--- |
@@ -298,7 +341,7 @@ If your existing `~/.config/ulwai/config.json` still contains `"huggingface"` or
 
 ---
 
-## 8. Polymorphic Architecture & Adding a New Engine
+## 9. Polymorphic Architecture & Adding a New Engine
 
 All engine clients inherit from `IApiClient` ([`include/ulwai/IApiClient.hpp`](../include/ulwai/IApiClient.hpp)):
 

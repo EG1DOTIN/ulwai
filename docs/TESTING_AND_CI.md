@@ -24,6 +24,7 @@ The test executable ([`tests/test_main.cpp`](../tests/test_main.cpp)) validates 
 | **Platform & Subprocesses** | `testPlatformAndFileEdgeCases` | Cross-platform directory paths (`~/.config/ulwai`), pipe execution and output capture (`executeCommand`), reading non-existent files gracefully. |
 | **Title Search & Filtering** | `testUtilsEdgeCases` | Case-insensitive and case-sensitive substring matching, whole-word boundary matching, ECMAScript regex searches, protection against invalid unclosed regex patterns, Unicode/Devanagari query validation. |
 | **Crash Handling & Logging** | `testLoggingAndCrashHandling` | Thread-safe logging, level-gated disk flushing (`Error`/`Fatal`), initialization, crash signal handlers installation (`SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`). |
+| **Web Search RAG & BM25** | `testWebSearchRag` | HTML entity decoding, script/style/nav stripping, Tavily/SearXNG/Wikipedia/DuckDuckGo IA/Stack Exchange JSON parsing, unsafe URL rejection, overlapping chunking, Okapi BM25 ranking, citation deduplication, manual context RAG, and pre-cancelled fast exit. |
 
 ---
 

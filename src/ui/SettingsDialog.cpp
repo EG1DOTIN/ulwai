@@ -81,6 +81,7 @@ void SettingsDialog::setupUi() {
     auto* engineRow = new QHBoxLayout();
     engineRow->addWidget(new QLabel("Default AI Engine:", providerTab));
     engineCombo_ = new QComboBox(providerTab);
+    engineCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     engineCombo_->addItem("Pollinations (Free AI / No Key)", "pollinations");
     engineCombo_->addItem("DuckDuckGo (Search / Facts)", "duckduckgo");
     engineCombo_->addItem("Ollama (Local Offline)", "ollama");
@@ -97,6 +98,7 @@ void SettingsDialog::setupUi() {
     pollForm->setContentsMargins(16, 20, 16, 16);
     pollForm->setSpacing(12);
     pollinationsModel_ = new QComboBox(pollGroup);
+    pollinationsModel_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     for (const auto& [id, label] : PollinationsClient::getAvailableModels()) {
         pollinationsModel_->addItem(QString::fromStdString(label), QString::fromStdString(id));
     }
@@ -255,6 +257,7 @@ void SettingsDialog::setupUi() {
 
     // Chat Message Ordering
     chatOrderCombo_ = new QComboBox(behaviorTab);
+    chatOrderCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     chatOrderCombo_->addItem("Chronological (User first, then AI – like ChatGPT/Gemini)", false);
     chatOrderCombo_->addItem("Latest on top (Newest first)", true);
     formLayout->addRow("Message Order:", chatOrderCombo_);

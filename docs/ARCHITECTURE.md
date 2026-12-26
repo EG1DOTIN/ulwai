@@ -155,6 +155,7 @@ The top bar features an integrated, real-time title search engine with instant f
 │   ├── OpenRouterClient.hpp    # Multi-model aggregator client
 │   ├── GeminiClient.hpp        # Google Gemini (AI Studio) client
 │   ├── GroqClient.hpp          # Groq Cloud client
+│   ├── WebSearchRag.hpp        # Zero-dependency Web Search RAG (JSON APIs + BM25 + citations)
 │   ├── cli/
 │   │   └── CliRunner.hpp       # CLI argument parsing, one-shot prompt, REPL runner
 │   └── ui/

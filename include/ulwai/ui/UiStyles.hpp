@@ -31,6 +31,177 @@ namespace ulwai::ui {
     return std::max(1, static_cast<int>(std::lround(static_cast<double>(basePx) * (static_cast<double>(font) / 13.0))));
 }
 
+inline std::string getDialogDarkStylesheet(int font) {
+    std::ostringstream ss;
+    ss << R"(
+        QFileDialog, QMessageBox, QInputDialog {
+            background-color: #1a1a20;
+            color: #ececec;
+            font-size: )" << font << R"(px;
+        }
+        QMenu {
+            background-color: #202026;
+            color: #f4f4f5;
+            border: 1px solid #3f3f46;
+            border-radius: 6px;
+            padding: 4px;
+            font-size: )" << font << R"(px;
+        }
+        QMenu::item {
+            background-color: transparent;
+            color: #f4f4f5;
+            padding: 6px 20px 6px 12px;
+            border-radius: 4px;
+        }
+        QMenu::item:selected {
+            background-color: #0f766e;
+            color: #ffffff;
+        }
+        QMenu::item:disabled {
+            color: #6b7280;
+            background-color: transparent;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #383842;
+            margin: 4px 8px;
+        }
+        QInputDialog QLabel {
+            color: #ececec;
+            background: transparent;
+        }
+        QInputDialog QLineEdit {
+            background-color: #141418;
+            color: #ffffff;
+            border: 1px solid #3f3f46;
+            border-radius: 5px;
+            padding: 6px 8px;
+        }
+        QInputDialog QLineEdit:focus {
+            border-color: #10a37f;
+        }
+        QInputDialog QPushButton {
+            background-color: #27272a;
+            color: #f4f4f5;
+            border: 1px solid #4b5563;
+            border-radius: 5px;
+            padding: 6px 14px;
+        }
+        QInputDialog QPushButton:hover {
+            background-color: #3f3f46;
+            border-color: #10a37f;
+        }
+        QFileDialog QWidget, QMessageBox QWidget {
+            color: #ececec;
+        }
+        QFileDialog QLabel, QMessageBox QLabel {
+            color: #ececec;
+            background: transparent;
+        }
+        QFileDialog QTreeView, QFileDialog QListView, QFileDialog QTableView {
+            background-color: #141418;
+            color: #ececec;
+            alternate-background-color: #1c1c22;
+            border: 1px solid #383842;
+            selection-background-color: #0f766e;
+            selection-color: #ffffff;
+            outline: none;
+        }
+        QFileDialog QTreeView::item:hover, QFileDialog QListView::item:hover {
+            background-color: #27272a;
+        }
+        QFileDialog QHeaderView::section {
+            background-color: #24242a;
+            color: #d4d4d8;
+            border: 1px solid #383842;
+            padding: 4px 8px;
+        }
+        QFileDialog QLineEdit {
+            background-color: #141418;
+            color: #ffffff;
+            border: 1px solid #3f3f46;
+            border-radius: 5px;
+            padding: 4px 8px;
+        }
+        QFileDialog QPushButton, QMessageBox QPushButton {
+            background-color: #27272a;
+            color: #f4f4f5;
+            border: 1px solid #4b5563;
+            border-radius: 5px;
+            padding: 5px 12px;
+        }
+        QFileDialog QToolButton {
+            background-color: #27272a;
+            color: #f4f4f5;
+            border: 1px solid #4b5563;
+            border-radius: 5px;
+            padding: 3px;
+            min-width: 24px;
+            min-height: 24px;
+            icon-size: 16px;
+        }
+        QFileDialog QPushButton:hover, QFileDialog QToolButton:hover, QMessageBox QPushButton:hover {
+            background-color: #3f3f46;
+            border-color: #10a37f;
+        }
+        QFileDialog QPushButton:disabled, QMessageBox QPushButton:disabled {
+            background-color: #1c1c20;
+            color: #6b7280;
+            border-color: #2e2e34;
+        }
+        QFileDialog QFrame {
+            background-color: #1a1a20;
+            border-color: #383842;
+        }
+        QFileDialog QSplitter::handle {
+            background-color: #2e2e34;
+        }
+        QFileDialog QAbstractScrollArea::corner {
+            background-color: #141418;
+        }
+        QFileDialog QScrollBar:vertical, QFileDialog QScrollBar:horizontal {
+            background-color: #141418;
+            border: none;
+        }
+        QFileDialog QScrollBar:vertical {
+            width: 8px;
+        }
+        QFileDialog QScrollBar:horizontal {
+            height: 8px;
+        }
+        QFileDialog QScrollBar::handle:vertical, QFileDialog QScrollBar::handle:horizontal {
+            background-color: #3f3f46;
+            border-radius: 4px;
+            min-height: 24px;
+            min-width: 24px;
+        }
+        QFileDialog QScrollBar::handle:vertical:hover, QFileDialog QScrollBar::handle:horizontal:hover {
+            background-color: #52525b;
+        }
+        QFileDialog QScrollBar::add-line:vertical, QFileDialog QScrollBar::sub-line:vertical,
+        QFileDialog QScrollBar::add-line:horizontal, QFileDialog QScrollBar::sub-line:horizontal {
+            width: 0px;
+            height: 0px;
+            background: none;
+            border: none;
+        }
+        QFileDialog QScrollBar::add-page:vertical, QFileDialog QScrollBar::sub-page:vertical,
+        QFileDialog QScrollBar::add-page:horizontal, QFileDialog QScrollBar::sub-page:horizontal {
+            background: none;
+        }
+        QToolTip {
+            background-color: #202026;
+            color: #f4f4f5;
+            border: 1px solid #4b5563;
+            border-radius: 6px;
+            padding: 6px 10px;
+            font-size: )" << std::clamp(font - 1, 11, 16) << R"(px;
+            opacity: 245;
+        }
+    )";
+    return ss.str();
+}
+
 inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
     int font = std::clamp(baseFontSize, 9, 32);
     int inputFont = scalePx(14, font);
@@ -86,12 +257,26 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
         }
         QPushButton#aboutTopBtn {
             background-color: #202024;
-            color: #a1a1aa;
-            border: 1px solid #383840;
+            color: #e4e4e7;
+            border: 1px solid #3f3f46;
             border-radius: )" << radiusSm << R"(px;
-            padding: )" << scalePx(3, font) << "px " << scalePx(10, font) << R"(px;
-            font-size: )" << badgeFont << R"(px;
+            padding: 0px;
+            font-size: )" << font << R"(px;
             font-weight: 500;
+        }
+        QPushButton#compactIconBtn {
+            background-color: transparent;
+            color: #b4b4b4;
+            border: 1px solid #383838;
+            border-radius: )" << radiusSm << R"(px;
+            padding: 0px;
+            font-size: )" << font << R"(px;
+            outline: none;
+        }
+        QPushButton#compactIconBtn:hover {
+            background-color: #262626;
+            color: #ffffff;
+            border: 1px solid #10a37f;
         }
         QPushButton#aboutTopBtn:hover {
             background-color: #2d2d34;
@@ -298,22 +483,106 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             background-color: #262626;
             border: 1px solid #383838;
             border-radius: )" << radiusSm << R"(px;
-            padding: )" << scalePx(6, font) << "px " << scalePx(12, font) << R"(px;
+            padding: )" << scalePx(6, font) << "px " << scalePx(28, font) << "px " << scalePx(6, font) << "px " << scalePx(12, font) << R"(px;
             color: #ffffff;
             font-size: )" << font << R"(px;
             outline: none;
+            combobox-popup: 0;
+        }
+        QComboBox:hover {
+            border: 1px solid #555555;
+            background-color: #2e2e2e;
         }
         QComboBox:focus {
             outline: none;
-            border: 1px solid #555555;
+            border: 1px solid #10a37f;
+        }
+        QComboBox:disabled {
+            background-color: #1c1c1e;
+            border: 1px solid #2a2a2a;
+            color: #6b7280;
+        }
+        QComboBox::drop-down {
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
+            width: )" << scalePx(24, font) << R"(px;
+            border: none;
+            background: transparent;
         }
         QComboBox QAbstractItemView {
             background-color: #202020;
             color: #ffffff;
             selection-background-color: #333333;
+            selection-color: #ffffff;
             border: 1px solid #383838;
             outline: none;
+            padding: )" << scalePx(4, font) << R"(px;
             font-size: )" << font << R"(px;
+        }
+        QComboBox QAbstractItemView::item {
+            padding: )" << scalePx(6, font) << "px " << scalePx(10, font) << R"(px;
+            min-height: )" << scalePx(20, font) << R"(px;
+        }
+        /* Checkboxes */
+        QCheckBox {
+            color: #d4d4d8;
+            spacing: )" << scalePx(6, font) << R"(px;
+            font-size: )" << font << R"(px;
+            outline: none;
+        }
+        QCheckBox::indicator {
+            width: )" << scalePx(15, font) << R"(px;
+            height: )" << scalePx(15, font) << R"(px;
+            border: 1px solid #52525b;
+            border-radius: 4px;
+            background-color: #202024;
+        }
+        QCheckBox::indicator:hover {
+            border-color: #10a37f;
+        }
+        QCheckBox::indicator:checked {
+            background-color: #10a37f;
+            border: 1px solid #10a37f;
+        }
+        QCheckBox:checked {
+            color: #10a37f;
+            font-weight: 500;
+        }
+        /* Dark Scrollbars (Sidebar, Chat, Lists) */
+        QScrollBar:vertical {
+            background: #141414;
+            width: 8px;
+            margin: 0px;
+            border: none;
+        }
+        QScrollBar:horizontal {
+            background: #141414;
+            height: 8px;
+            margin: 0px;
+            border: none;
+        }
+        QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+            background: #383838;
+            border-radius: 4px;
+            min-height: 24px;
+            min-width: 24px;
+        }
+        QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {
+            background: #52525b;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+            width: 0px;
+            height: 0px;
+            background: none;
+            border: none;
+        }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+            background: none;
+        }
+        QAbstractScrollArea::corner {
+            background: #141414;
         }
         /* Mode Pills */
         QRadioButton {
@@ -335,7 +604,7 @@ inline std::string getDarkAppStylesheet(int baseFontSize = 13) {
             border-top: 1px solid #282828;
             font-size: )" << smallFont << R"(px;
         }
-    )";
+    )" << getDialogDarkStylesheet(font);
     return ss.str();
 }
 
@@ -484,13 +753,30 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
             background-color: #18181b;
             border: 1px solid #3f3f46;
             border-radius: 6px;
-            padding: 7px 12px;
+            padding: 7px 28px 7px 12px;
             color: #ffffff;
             font-size: )" << font << R"(px;
+            combobox-popup: 0;
+        }
+        QComboBox:hover {
+            border: 1px solid #6b7280;
+            background-color: #202024;
         }
         QComboBox:focus {
             border: 1px solid #10b981;
             outline: none;
+        }
+        QComboBox:disabled {
+            background-color: #141417;
+            border: 1px solid #27272a;
+            color: #6b7280;
+        }
+        QComboBox::drop-down {
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
+            width: 24px;
+            border: none;
+            background: transparent;
         }
         QComboBox QAbstractItemView {
             background-color: #27272a;
@@ -501,6 +787,10 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
             outline: none;
             padding: 4px;
             font-size: )" << font << R"(px;
+        }
+        QComboBox QAbstractItemView::item {
+            padding: 6px 10px;
+            min-height: 20px;
         }
 
         /* General Buttons */
@@ -582,6 +872,20 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
             spacing: 8px;
             font-size: )" << font << R"(px;
         }
+        QCheckBox::indicator {
+            width: 15px;
+            height: 15px;
+            border: 1px solid #52525b;
+            border-radius: 4px;
+            background-color: #18181b;
+        }
+        QCheckBox::indicator:hover {
+            border-color: #10a37f;
+        }
+        QCheckBox::indicator:checked {
+            background-color: #10a37f;
+            border: 1px solid #10a37f;
+        }
         QSlider::groove:horizontal {
             height: 6px;
             background: #3f3f46;
@@ -626,7 +930,7 @@ inline std::string getSettingsDialogStylesheet(int baseFontSize = 13) {
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
             background: none;
         }
-    )";
+    )" << getDialogDarkStylesheet(font);
     return ss.str();
 }
 

@@ -11,6 +11,7 @@
 #include "ulwai/PollinationsClient.hpp"
 #include "ulwai/GeminiClient.hpp"
 #include "ulwai/GroqClient.hpp"
+#include "ulwai/WebSearchRag.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
 
@@ -502,6 +503,7 @@ void testConfigEdgeCases() {
     cfg.history_limit = 50;
     cfg.font_size = 18;
     cfg.chat_sort_latest_first = true;
+    cfg.web_search_provider = "stackoverflow";
     cfg.system_prompt = "You are a specialized test agent.";
     CHECK(cfg.save(cfgPath));
 
@@ -514,6 +516,7 @@ void testConfigEdgeCases() {
     CHECK(loaded.history_limit == 50);
     CHECK(loaded.font_size == 18);
     CHECK(loaded.chat_sort_latest_first == true);
+    CHECK(loaded.web_search_provider == "stackoverflow");
     CHECK(loaded.system_prompt == "You are a specialized test agent.");
 
     // Model & Endpoint Resolution checks
@@ -1112,6 +1115,195 @@ void testLoggingAndCrashHandling() {
     std::cout << "[PASS] Logging & Crash Handling passed." << std::endl;
 }
 
+// ─── Web Search RAG (Chunking, BM25 & Citations) Tests ────────────────────────
+void testWebSearchRag() {
+    std::cout << "[RUN] Testing Web Search RAG (JSON APIs, chunking, BM25, citations)..." << std::endl;
+
+    // 1. HTML entity decoding & URL safety filter
+    CHECK(ulwai::rag::decodeHtmlEntities("C++20 &amp; C++23 &lt;ranges&gt; &quot;fast&quot; &#39;ok&#39;") ==
+          "C++20 & C++23 <ranges> \"fast\" 'ok'");
+    CHECK(ulwai::rag::isSafeHttpUrl("https://example.com/page"));
+    CHECK(ulwai::rag::isSafeHttpUrl("http://example.com"));
+    CHECK(!ulwai::rag::isSafeHttpUrl("javascript:alert(1)"));
+    CHECK(!ulwai::rag::isSafeHttpUrl("file:///etc/passwd"));
+
+    // 2. htmlToText strips script/style/nav/comments and tags
+    const std::string dirtyHtml =
+        "<html><head><style>body{color:red;}</style><script>alert(1);</script></head>"
+        "<body><nav>Home Menu</nav><!-- hidden --><main><h1>BM25 Ranking</h1>"
+        "<p>Okapi BM25 scores text chunks quickly &amp; accurately.</p></main>"
+        "<footer>Copyright</footer></body></html>";
+    const std::string plain = ulwai::rag::htmlToText(dirtyHtml);
+    CHECK(plain.find("BM25 Ranking") != std::string::npos);
+    CHECK(plain.find("quickly & accurately") != std::string::npos);
+    CHECK(plain.find("alert(1)") == std::string::npos);
+    CHECK(plain.find("color:red") == std::string::npos);
+    CHECK(plain.find("Home Menu") == std::string::npos);
+    CHECK(plain.find("Copyright") == std::string::npos);
+    CHECK(plain.find("hidden") == std::string::npos);
+
+    // 3. Tavily JSON parsing (dedup + unsafe URL filter)
+    const std::string tavilyJson = R"json({
+        "results": [
+            {"title": "C++ Ranges Library", "url": "https://en.cppreference.com/w/cpp/ranges", "content": "The ranges library provides composable views in C++20."},
+            {"title": "Bad Result", "url": "javascript:alert(1)", "content": "Should be rejected."},
+            {"title": "Duplicate", "url": "https://en.cppreference.com/w/cpp/ranges", "content": "Duplicate URL."},
+            {"title": "Okapi BM25 Overview", "url": "https://example.org/bm25", "content": "BM25 is a bag-of-words ranking function used in search engines."}
+        ]
+    })json";
+    auto results = ulwai::rag::parseTavilyJson(tavilyJson, 5);
+    CHECK(results.size() == 2);
+    CHECK(results[0].url == "https://en.cppreference.com/w/cpp/ranges");
+    CHECK(results[0].title == "C++ Ranges Library");
+    CHECK(results[1].url == "https://example.org/bm25");
+
+    // 4. SearXNG JSON parsing (strips inline HTML highlights)
+    const std::string searxJson = R"json({
+        "results": [
+            {"title": "<b>SearXNG</b> Docs", "url": "https://docs.searxng.org/", "content": "A <em>privacy-respecting</em> metasearch engine."},
+            {"title": "Unsafe", "url": "data:text/html,hi", "content": "Skip me."}
+        ]
+    })json";
+    auto searxResults = ulwai::rag::parseSearxngJson(searxJson, 5);
+    CHECK(searxResults.size() == 1);
+    CHECK(searxResults[0].title == "SearXNG Docs");
+    CHECK(searxResults[0].snippet == "A privacy-respecting metasearch engine.");
+
+    // 5. Wikipedia MediaWiki JSON parsing
+    const std::string wikiJson = R"json({
+        "query": {
+            "search": [
+                {"title": "Okapi BM25", "pageid": 123456, "snippet": "<span class=\"searchmatch\">BM25</span> is a ranking function."},
+                {"title": "Invalid", "pageid": 0, "snippet": "Should be ignored."}
+            ]
+        }
+    })json";
+    auto wikiResults = ulwai::rag::parseWikipediaJson(wikiJson, 5);
+    CHECK(wikiResults.size() == 1);
+    CHECK(wikiResults[0].url == "https://en.wikipedia.org/?curid=123456");
+    CHECK(wikiResults[0].title == "Okapi BM25");
+    CHECK(wikiResults[0].snippet == "BM25 is a ranking function.");
+
+    // 5b. DuckDuckGo Instant Answer JSON parsing (including nested Topics)
+    const std::string ddgIaJson = R"json({
+        "Heading": "C++",
+        "AbstractText": "C++ is a high-level general-purpose programming language.",
+        "AbstractURL": "https://en.wikipedia.org/wiki/C%2B%2B",
+        "RelatedTopics": [
+            {"Text": "C++20 - Major revision of C++ adding concepts and ranges.", "FirstURL": "https://en.wikipedia.org/wiki/C%2B%2B20"},
+            {"Topics": [
+                {"Text": "Standard Template Library - Generic containers and algorithms.", "FirstURL": "https://en.wikipedia.org/wiki/Standard_Template_Library"}
+            ]}
+        ]
+    })json";
+    auto ddgResults = ulwai::rag::parseDuckDuckGoInstantJson(ddgIaJson, 5);
+    CHECK(ddgResults.size() == 3);
+    CHECK(ddgResults[0].title == "C++");
+    CHECK(ddgResults[0].source == "DuckDuckGo");
+    CHECK(ddgResults[1].title == "C++20");
+    CHECK(ddgResults[2].title == "Standard Template Library");
+
+    // 5c. Stack Exchange JSON parsing (decodes entities, tags, score)
+    const std::string soJson = R"json({
+        "items": [
+            {"title": "What is std::span in C++20 &amp; when to use it?", "link": "https://stackoverflow.com/questions/45723819", "score": 120, "answer_count": 3, "is_answered": true, "tags": ["c++", "c++20"]},
+            {"title": "Bad", "link": "javascript:alert(1)", "score": 1, "answer_count": 0, "is_answered": false, "tags": []}
+        ]
+    })json";
+    auto soResults = ulwai::rag::parseStackExchangeJson(soJson, 5);
+    CHECK(soResults.size() == 1);
+    CHECK(soResults[0].title == "What is std::span in C++20 & when to use it?");
+    CHECK(soResults[0].source == "Stack Overflow");
+    CHECK(soResults[0].snippet.find("c++20") != std::string::npos);
+
+    // 5d. Provider ID parsing & explicit unconfigured-provider errors
+    CHECK(ulwai::rag::parseSearchProvider("ddg") == ulwai::rag::SearchProvider::DuckDuckGo);
+    CHECK(ulwai::rag::parseSearchProvider("wiki") == ulwai::rag::SearchProvider::Wikipedia);
+    CHECK(ulwai::rag::parseSearchProvider("so") == ulwai::rag::SearchProvider::StackOverflow);
+    CHECK(ulwai::rag::parseSearchProvider("tavily") == ulwai::rag::SearchProvider::Tavily);
+    CHECK(ulwai::rag::parseSearchProvider("searxng") == ulwai::rag::SearchProvider::Searxng);
+    CHECK(ulwai::rag::parseSearchProvider("unknown") == ulwai::rag::SearchProvider::Auto);
+    {
+        ulwai::rag::WebSearchOptions searxOpts;
+        searxOpts.provider = ulwai::rag::SearchProvider::Searxng;
+        searxOpts.searxngUrl = "";
+        const char* prev = std::getenv("SEARXNG_URL");
+        if (!prev || *prev == '\0') {
+            auto missRes = ulwai::rag::runWebSearchRag("c++", searxOpts);
+            CHECK(!missRes.ok);
+            CHECK(missRes.error.find("SEARXNG_URL") != std::string::npos);
+        }
+    }
+
+    // 6. Overlapping chunking on word boundaries
+    std::string longText;
+    for (int i = 0; i < 60; ++i) {
+        longText += "word" + std::to_string(i) + " ";
+    }
+    auto chunks = ulwai::rag::chunkText(longText, 80, 20);
+    CHECK(chunks.size() > 3);
+    for (const auto& c : chunks) {
+        CHECK(!c.empty());
+        CHECK(c.size() <= 80);
+    }
+    CHECK(ulwai::rag::chunkText("   ", 80, 20).empty());
+
+    // 7. BM25 ranking selects most relevant chunk first
+    std::vector<ulwai::rag::TextChunk> corpus = {
+        {0, "Bananas and apples are healthy tropical fruits eaten worldwide."},
+        {1, "Okapi BM25 ranking uses term frequency and inverse document frequency for retrieval."},
+        {2, "Weather forecasts predict rain and moderate winds across coastal cities."},
+        {1, "Modern C++20 search engines combine fast BM25 scoring with concise citations."}
+    };
+    auto ranked = ulwai::rag::rankChunksBm25(corpus, "BM25 ranking retrieval C++20", 2);
+    CHECK(ranked.size() == 2);
+    CHECK(ranked[0].sourceIndex == 1);
+    CHECK(ranked[1].sourceIndex == 1);
+    CHECK(ranked[0].score > 0.0);
+
+    // 8. Citation deduplication, numbering, context budget, and markdown footer
+    auto ragRes = ulwai::rag::buildCitationResult(results, ranked, 4500);
+    CHECK(ragRes.ok);
+    CHECK(ragRes.citedSources.size() == 1);
+    CHECK(ragRes.contextPrompt.find("[1] Okapi BM25 Overview") != std::string::npos);
+    CHECK(ragRes.contextPrompt.find("[Web Search Context]") != std::string::npos);
+    CHECK(ragRes.sourcesMarkdown.find("- [1] [Okapi BM25 Overview](https://example.org/bm25)") != std::string::npos);
+
+    // Empty query safety
+    auto emptyRes = ulwai::rag::runWebSearchRag("   ");
+    CHECK(!emptyRes.ok);
+    CHECK(!emptyRes.error.empty());
+
+    // Pre-cancelled flag exits immediately without network call
+    std::atomic<bool> cancelled{true};
+    auto cancelRes = ulwai::rag::runWebSearchRag("test query", {}, &cancelled);
+    CHECK(!cancelRes.ok);
+
+    // 9. Manual context RAG (URL detection + pasted text BM25 ranking)
+    CHECK(ulwai::rag::isSingleHttpUrl("https://en.cppreference.com/w/cpp/ranges"));
+    CHECK(ulwai::rag::isSingleHttpUrl("  http://example.com/docs  "));
+    CHECK(!ulwai::rag::isSingleHttpUrl("https://example.com some extra text"));
+    CHECK(!ulwai::rag::isSingleHttpUrl("javascript:alert(1)"));
+    CHECK(!ulwai::rag::isSingleHttpUrl("plain pasted text"));
+
+    std::string pasted =
+        "Cooking pasta requires boiling salted water for ten minutes until al dente. "
+        "Meanwhile C++20 concepts constrain template parameters cleanly with readable diagnostics.";
+    auto manualRes = ulwai::rag::runManualContextRag("C++20 concepts template", pasted);
+    CHECK(manualRes.ok);
+    CHECK(manualRes.provider == "Pasted Context");
+    CHECK(manualRes.contextPrompt.find("[Manual Search Context]") != std::string::npos);
+    CHECK(manualRes.contextPrompt.find("C++20 concepts") != std::string::npos);
+
+    auto manualEmpty = ulwai::rag::runManualContextRag("query", "   ");
+    CHECK(!manualEmpty.ok);
+
+    auto manualCancelled = ulwai::rag::runManualContextRag("query", "https://example.com/page", {}, &cancelled);
+    CHECK(!manualCancelled.ok);
+
+    std::cout << "[PASS] Web Search RAG tests passed." << std::endl;
+}
+
 int main() {
     ScopedTestConfigDir isolatedConfig;
     std::cout << "=================================================" << std::endl;
@@ -1127,6 +1319,7 @@ int main() {
     testVersioning();
     testSemanticVersionAndUpdates();
     testLoggingAndCrashHandling();
+    testWebSearchRag();
 
     if (g_failedChecks > 0) {
         std::cerr << "\n>>> TEST SUITE FAILED: " << g_failedChecks << " check(s) failed. <<<" << std::endl;

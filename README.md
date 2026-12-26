@@ -38,6 +38,9 @@
   - **Groq:** Free rate-limited tier for fast open-weight models (`openai/gpt-oss-120b`, Qwen, etc.).
   - **OpenRouter:** Access a free tier pool (models tagged `:free` with daily request limits) plus hundreds of other models through a single aggregator.
   - **OpenAI-Compatible (Custom / Local):** Connect to free local servers (LM Studio, vLLM, llama.cpp server, LocalAI) or GitHub Models. (Official `api.openai.com` requires paid billing.)
+- **Web Search RAG (Optional, Zero New Deps):**
+  - Parallel official JSON search (`DuckDuckGo Instant Answer + Wikipedia + Stack Overflow` keyless by default, plus `Tavily` / `SearXNG`), overlapping in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` source citations.
+  - Zero-RAM manual workflow via **`↗` Open in Browser** and **`📋` Paste Context** (supports copied text or a single `http(s)://` URL).
 - **Shell Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
 - **Portability:** Strictly cross-platform C++20 (Linux, Windows, macOS). No hardcoded system paths; all configurations and history are managed relative to user config standards (`~/.config/ulwai` on Linux/macOS, `%APPDATA%\ulwai` on Windows).
 - **Standalone CLI Binary (`ulwai-cli`):** Zero Qt dependencies; can be compiled and deployed on headless servers, containers, or legacy systems with tiny footprint (<15 MB RAM, ~700 KB binary).
@@ -53,7 +56,8 @@ Comprehensive architectural and engineering documentation is available in the [`
 | 🏗️ [**Architecture & Design**](docs/ARCHITECTURE.md) | Component hierarchy, dual-mode branching, low-memory optimizations (~40–90 MB typical GUI), and Mermaid diagrams. |
 | ⚡ [**Query Flow & Streaming**](docs/QUERY_FLOW.md) | Sequence diagrams of async `AiWorker` streaming, SSE chunk parsing, and safe shell execution approval loop. |
 | 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | Step-by-step setup & API key generation guide for all 7 backends (Pollinations, DuckDuckGo, Ollama, Gemini, Groq, OpenRouter, OpenAI-Compatible). |
-| 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (35+ suites) and multi-OS GitHub Actions workflow specification. |
+| 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (including Web Search RAG & BM25) and multi-OS GitHub Actions workflow specification. |
+| 📝 [**Release Notes (v2.2.0)**](docs/progress/release-notes-v2.2.0.md) | Latest changes: free-tier cloud providers, Web Search RAG, and dark UI polish. |
 | 📦 [**Third-Party Libraries**](THIRD_PARTY.md) | Inventory of minimal external libraries (MD4C, nlohmann/json, libcurl, Qt 6) and zero-bloat philosophy. |
 
 ---
@@ -231,15 +235,31 @@ Injects local file contents into the prompt context for explanation, debugging, 
 ./build/ulwai -f src/Platform.cpp "Audit this code for potential memory leaks or dangling pointers"
 ```
 
-### 5. Interactive Terminal Chat REPL (`--cli`)
+### 5. Web Search RAG & Manual Context (`-w`, `--web`, `--web-source`)
+
+Opt-in live retrieval with in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` citations (0 ms overhead when off):
+
+```bash
+# Default auto mode (Tavily/SearXNG if configured, else DuckDuckGo IA + Wikipedia + Stack Overflow in parallel)
+./build/ulwai-cli --web -m gemini "c++20 ranges"
+
+# Target a specific source (auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng)
+./build/ulwai-cli --web-source stackoverflow "std::span usage"
+```
+
+### 6. Interactive Terminal Chat REPL (`--cli`)
+
 Launch an interactive, multi-turn conversational session right in your terminal:
+
 ```bash
 ./build/ulwai --cli
 ```
+
 Available in-session REPL commands:
 - `/new` – Start a new conversation thread
-- `/engine <name>` – Switch active engine (e.g. `/engine ollama` or `/engine openai`)
-- `/model <name>` – Switch active model (e.g. `/model gpt-4o`)
+- `/engine <name>` – Switch active engine (e.g. `/engine ollama` or `/engine gemini`)
+- `/model <name>` – Switch active model (e.g. `/model gemini-2.5-flash`)
+- `/web [on|off|<src>]` – Toggle Web Search RAG or switch search source
 - `/clear` – Clear conversation context memory
 - `/exit` or `Ctrl+C` – Exit interactive session
 
@@ -353,6 +373,8 @@ All user settings, preferences, and session histories are saved strictly accordi
   "theme": "dark",
   "stream_output": true,
   "font_size": 13,
+  "chat_sort_latest_first": false,
+  "web_search_provider": "auto",
   "pollinations": {
     "endpoint": "https://text.pollinations.ai/openai",
     "model": "openai"

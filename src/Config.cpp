@@ -121,6 +121,8 @@ bool Config::load(const std::filesystem::path& path) {
             font_size = std::clamp(j["font_size"].get<int>(), 9, 32);
         if (j.contains("chat_sort_latest_first") && j["chat_sort_latest_first"].is_boolean())
             chat_sort_latest_first = j["chat_sort_latest_first"].get<bool>();
+        if (j.contains("web_search_provider") && j["web_search_provider"].is_string())
+            web_search_provider = j["web_search_provider"].get<std::string>();
 
         auto readEngine = [](const json& parent, const std::string& key, EngineConfig& cfg) {
             if (parent.contains(key) && parent[key].is_object()) {
@@ -166,6 +168,7 @@ bool Config::save(const std::filesystem::path& path) const {
     j["stream_output"] = stream_output;
     j["font_size"] = font_size;
     j["chat_sort_latest_first"] = chat_sort_latest_first;
+    j["web_search_provider"] = web_search_provider;
 
     auto writeEngine = [](json& parent, const std::string& key, const EngineConfig& cfg) {
         json item;
