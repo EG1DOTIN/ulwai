@@ -70,6 +70,26 @@ struct TemperatureSnapshot {
     std::string note;
 };
 
+struct LocalIpEntry {
+    std::string interfaceName;
+    std::string family;
+    std::string address;
+};
+
+struct DnsLookupResult {
+    bool ok{false};
+    std::string host;
+    std::vector<std::string> addresses;
+    std::string error;
+};
+
+struct ConnectivityResult {
+    bool online{false};
+    std::string target;
+    long latencyMs{-1};
+    std::string detail;
+};
+
 [[nodiscard]] std::filesystem::path getHomeDirectory();
 [[nodiscard]] std::filesystem::path getConfigDirectory();
 [[nodiscard]] std::filesystem::path getHistoryDirectory();
@@ -92,6 +112,11 @@ struct TemperatureSnapshot {
 [[nodiscard]] OsUptimeSnapshot getOsUptimeSnapshot();
 [[nodiscard]] BatterySnapshot getBatterySnapshot();
 [[nodiscard]] TemperatureSnapshot getTemperatureSnapshot();
+[[nodiscard]] std::vector<LocalIpEntry> getLocalIpAddresses();
+[[nodiscard]] DnsLookupResult resolveDnsHostname(const std::string& hostname);
+[[nodiscard]] ConnectivityResult checkInternetConnectivity(int timeoutMs = 1500);
+[[nodiscard]] bool getListeningPortsSnapshot(std::string& output, std::string& sourceCmd);
+[[nodiscard]] bool getTopProcessesSnapshot(std::string& output, std::string& sourceCmd, size_t limit = 5);
 
 void copyToClipboard(const std::string& text);
 void openFileInDefaultEditor(const std::filesystem::path& path);

@@ -41,6 +41,9 @@
 - **Web Search RAG (Optional, Zero New Deps):**
   - Parallel official JSON search (`DuckDuckGo Instant Answer + Wikipedia + Stack Overflow` keyless by default, plus `Tavily` / `SearXNG`), overlapping in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` source citations.
   - Zero-RAM manual workflow via **`↗` Open in Browser** and **`📋` Paste Context** (supports copied text or a single `http(s)://` URL).
+- **Live Local Query Solver (Offline, Read-Only, Consent-First):**
+  - Solves date/time, pure C++ utilities (calculator, Base64, UUID v4, JSON formatter, SHA-256), system snapshots (RAM, CPU, disk, OS/uptime, battery, temps), network info (local IP, DNS, connectivity, listening ports), file/project stats, allow-listed tool versions, Git summary, and top 5 processes in `<1 ms` with `0` API tokens.
+  - Default policy is **`ask`** (shows exact command/API preview with `Allow Once`, `Always Allow`, `Forward to AI (Shell Mode)`, and `Cancel`). Switchable in **Settings → Parameters**, CLI `--local-policy <ask|auto|off>`, or REPL `/local`. Includes a **Quick Tasks** picker in GUI and `/tasks` in CLI.
 - **Shell Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
 - **Portability:** Strictly cross-platform C++20 (Linux, Windows, macOS). No hardcoded system paths; all configurations and history are managed relative to user config standards (`~/.config/ulwai` on Linux/macOS, `%APPDATA%\ulwai` on Windows).
 - **Standalone CLI Binary (`ulwai-cli`):** Zero Qt dependencies; can be compiled and deployed on headless servers, containers, or legacy systems with tiny footprint (<15 MB RAM, ~700 KB binary).

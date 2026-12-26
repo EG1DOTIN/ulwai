@@ -125,5 +125,7 @@ struct LocalQueryResult {
 [[nodiscard]] bool base64Decode(std::string_view input, std::string& out);
 [[nodiscard]] std::string generateUuidV4();
 [[nodiscard]] bool evaluateArithmetic(std::string_view expr, double& outValue, std::string& outError);
+[[nodiscard]] bool isValidHostname(std::string_view hostname) noexcept;
+[[nodiscard]] bool isAllowListedTool(std::string_view toolName) noexcept;
 
 } // namespace ulwai::local

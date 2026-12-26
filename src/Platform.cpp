@@ -45,14 +45,22 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #else
 #include <unistd.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <sys/utsname.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <errno.h>
@@ -1007,6 +1015,320 @@ TemperatureSnapshot getTemperatureSnapshot() {
     snap.note = "CPU temperature reading requires privileged WMI/vendor drivers (not bundled to stay read-only and zero-dependency).";
 #endif
     return snap;
+}
+
+namespace {
+
+bool isSafeHostnameInternal(std::string_view host) noexcept {
+    if (host.empty() || host.size() > 253) return false;
+    if (host.front() == '-' || host.back() == '-' || host.front() == '.') return false;
+    for (unsigned char c : host) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+#if defined(_WIN32)
+struct ScopedWinsock {
+    bool ok{false};
+    ScopedWinsock() {
+        WSADATA wsa{};
+        ok = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    }
+    ~ScopedWinsock() {
+        if (ok) WSACleanup();
+    }
+};
+#endif
+
+} // namespace
+
+std::vector<LocalIpEntry> getLocalIpAddresses() {
+    std::vector<LocalIpEntry> entries;
+#if defined(_WIN32)
+    ScopedWinsock wsa;
+    if (!wsa.ok) return entries;
+    ULONG bufLen = 15000;
+    std::vector<unsigned char> buffer(bufLen);
+    auto* addrs = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
+    ULONG ret = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    if (ret == ERROR_BUFFER_OVERFLOW) {
+        buffer.resize(bufLen);
+        addrs = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
+        ret = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    }
+    if (ret != NO_ERROR) return entries;
+    for (auto* cur = addrs; cur != nullptr; cur = cur->Next) {
+        if (cur->OperStatus != IfOperStatusUp || cur->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        std::string iface = cur->AdapterName ? cur->AdapterName : "adapter";
+        for (auto* ua = cur->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
+            if (!ua->Address.lpSockaddr) continue;
+            char ipBuf[INET6_ADDRSTRLEN]{};
+            const int fam = ua->Address.lpSockaddr->sa_family;
+            if (fam == AF_INET) {
+                auto* sin = reinterpret_cast<sockaddr_in*>(ua->Address.lpSockaddr);
+                if (inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf))) {
+                    entries.push_back({iface, "IPv4", ipBuf});
+                }
+            } else if (fam == AF_INET6) {
+                auto* sin6 = reinterpret_cast<sockaddr_in6*>(ua->Address.lpSockaddr);
+                if (IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr)) continue;
+                if (inet_ntop(AF_INET6, &sin6->sin6_addr, ipBuf, sizeof(ipBuf))) {
+                    entries.push_back({iface, "IPv6", ipBuf});
+                }
+            }
+        }
+    }
+#else
+    struct ifaddrs* ifaddr = nullptr;
+    if (getifaddrs(&ifaddr) != 0 || !ifaddr) return entries;
+    for (auto* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr) continue;
+        const std::string iface = ifa->ifa_name ? ifa->ifa_name : "";
+        if (iface == "lo" || iface == "lo0") continue;
+        char ipBuf[INET6_ADDRSTRLEN]{};
+        const int fam = ifa->ifa_addr->sa_family;
+        if (fam == AF_INET) {
+            auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
+            if (inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf))) {
+                entries.push_back({iface, "IPv4", ipBuf});
+            }
+        } else if (fam == AF_INET6) {
+            auto* sin6 = reinterpret_cast<sockaddr_in6*>(ifa->ifa_addr);
+            if (IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr)) continue;
+            if (inet_ntop(AF_INET6, &sin6->sin6_addr, ipBuf, sizeof(ipBuf))) {
+                entries.push_back({iface, "IPv6", ipBuf});
+            }
+        }
+    }
+    freeifaddrs(ifaddr);
+#endif
+    return entries;
+}
+
+DnsLookupResult resolveDnsHostname(const std::string& hostname) {
+    DnsLookupResult res;
+    res.host = trimAsciiLocal(hostname);
+    if (!isSafeHostnameInternal(res.host)) {
+        res.error = "Invalid hostname. Only letters, digits, '.', and '-' are allowed.";
+        return res;
+    }
+#if defined(_WIN32)
+    ScopedWinsock wsa;
+    if (!wsa.ok) {
+        res.error = "WSAStartup failed.";
+        return res;
+    }
+#endif
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* info = nullptr;
+    const int gai = getaddrinfo(res.host.c_str(), nullptr, &hints, &info);
+    if (gai != 0) {
+        res.error = gai_strerror(gai);
+        return res;
+    }
+    for (auto* p = info; p != nullptr; p = p->ai_next) {
+        char ipBuf[INET6_ADDRSTRLEN]{};
+        const char* conv = nullptr;
+        if (p->ai_family == AF_INET) {
+            auto* sin = reinterpret_cast<sockaddr_in*>(p->ai_addr);
+            conv = inet_ntop(AF_INET, &sin->sin_addr, ipBuf, sizeof(ipBuf));
+        } else if (p->ai_family == AF_INET6) {
+            auto* sin6 = reinterpret_cast<sockaddr_in6*>(p->ai_addr);
+            conv = inet_ntop(AF_INET6, &sin6->sin6_addr, ipBuf, sizeof(ipBuf));
+        }
+        if (conv) {
+            std::string addr(conv);
+            bool seen = false;
+            for (const auto& existing : res.addresses) {
+                if (existing == addr) { seen = true; break; }
+            }
+            if (!seen) res.addresses.push_back(std::move(addr));
+        }
+        if (res.addresses.size() >= 12) break;
+    }
+    freeaddrinfo(info);
+    res.ok = !res.addresses.empty();
+    if (!res.ok) res.error = "No addresses returned.";
+    return res;
+}
+
+ConnectivityResult checkInternetConnectivity(int timeoutMs) {
+    ConnectivityResult res;
+    if (timeoutMs <= 0) timeoutMs = 1500;
+#if defined(_WIN32)
+    ScopedWinsock wsa;
+    if (!wsa.ok) {
+        res.detail = "Winsock initialization failed.";
+        return res;
+    }
+#endif
+    struct Target { const char* ip; uint16_t port; const char* label; };
+    static constexpr Target kTargets[] = {
+        {"1.1.1.1", 443, "1.1.1.1:443"},
+        {"8.8.8.8", 53, "8.8.8.8:53"}
+    };
+
+    for (const auto& t : kTargets) {
+        const auto start = std::chrono::steady_clock::now();
+        struct sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(t.port);
+        if (inet_pton(AF_INET, t.ip, &addr.sin_addr) != 1) continue;
+
+#if defined(_WIN32)
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) continue;
+        u_long nonBlocking = 1;
+        ioctlsocket(s, FIONBIO, &nonBlocking);
+        int rc = connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        bool connected = (rc == 0);
+        if (!connected && WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set wfds;
+            FD_ZERO(&wfds);
+            FD_SET(s, &wfds);
+            timeval tv{};
+            tv.tv_sec = timeoutMs / 1000;
+            tv.tv_usec = (timeoutMs % 1000) * 1000;
+            if (select(0, nullptr, &wfds, nullptr, &tv) > 0) {
+                int soErr = 0;
+                int soLen = sizeof(soErr);
+                if (getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soErr), &soLen) == 0 && soErr == 0) {
+                    connected = true;
+                }
+            }
+        }
+        closesocket(s);
+#else
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s < 0) continue;
+        int flags = fcntl(s, F_GETFL, 0);
+        if (flags >= 0) (void)fcntl(s, F_SETFL, flags | O_NONBLOCK);
+        int rc = connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        bool connected = (rc == 0);
+        if (!connected && errno == EINPROGRESS) {
+            struct pollfd pfd{};
+            pfd.fd = s;
+            pfd.events = POLLOUT;
+            if (poll(&pfd, 1, timeoutMs) > 0) {
+                int soErr = 0;
+                socklen_t soLen = sizeof(soErr);
+                if (getsockopt(s, SOL_SOCKET, SO_ERROR, &soErr, &soLen) == 0 && soErr == 0) {
+                    connected = true;
+                }
+            }
+        }
+        close(s);
+#endif
+        if (connected) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            res.online = true;
+            res.target = t.label;
+            res.latencyMs = static_cast<long>(elapsed);
+            res.detail = "TCP reachability confirmed";
+            return res;
+        }
+    }
+    res.detail = "Could not reach public TCP endpoints within timeout (offline or firewalled).";
+    return res;
+}
+
+bool getListeningPortsSnapshot(std::string& output, std::string& sourceCmd) {
+    output.clear();
+#if defined(_WIN32)
+    sourceCmd = "netstat -ano";
+    if (executeReadOnlyArgv({"netstat", "-ano"}, output, 3000, 32768) == 0 && !output.empty()) {
+        std::istringstream iss(output);
+        std::string line;
+        std::ostringstream filtered;
+        int count = 0;
+        while (std::getline(iss, line) && count < 30) {
+            if (line.find("LISTENING") != std::string::npos || line.find("Proto") != std::string::npos) {
+                filtered << line << "\n";
+                ++count;
+            }
+        }
+        if (!filtered.str().empty()) output = filtered.str();
+        return true;
+    }
+    return false;
+#elif defined(__APPLE__)
+    sourceCmd = "lsof -iTCP -sTCP:LISTEN -P -n";
+    return executeReadOnlyArgv({"lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n"}, output, 3000, 32768) == 0 && !output.empty();
+#else
+    if (findExecutableInPath("ss")) {
+        sourceCmd = "ss -tln";
+        if (executeReadOnlyArgv({"ss", "-tln"}, output, 3000, 32768) == 0 && !output.empty()) return true;
+    }
+    if (findExecutableInPath("lsof")) {
+        sourceCmd = "lsof -iTCP -sTCP:LISTEN -P -n";
+        if (executeReadOnlyArgv({"lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n"}, output, 3000, 32768) == 0 && !output.empty()) return true;
+    }
+    sourceCmd = "ss -tln | lsof -iTCP -sTCP:LISTEN -P -n";
+    output = "Neither `ss` nor `lsof` is available on this system.";
+    return false;
+#endif
+}
+
+bool getTopProcessesSnapshot(std::string& output, std::string& sourceCmd, size_t limit) {
+    output.clear();
+    if (limit == 0) limit = 5;
+#if defined(_WIN32)
+    sourceCmd = "tasklist /FO CSV /NH";
+    std::string raw;
+    if (executeReadOnlyArgv({"tasklist", "/FO", "CSV", "/NH"}, raw, 3000, 65536) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        std::ostringstream out;
+        size_t count = 0;
+        while (std::getline(iss, line) && count < limit) {
+            if (!trimAsciiLocal(line).empty()) {
+                out << line << "\n";
+                ++count;
+            }
+        }
+        output = out.str();
+        return !output.empty();
+    }
+    return false;
+#elif defined(__APPLE__)
+    sourceCmd = "ps -Ao pid,comm,pcpu,pmem -r";
+    std::string raw;
+    if (executeReadOnlyArgv({"ps", "-Ao", "pid,comm,pcpu,pmem", "-r"}, raw, 3000, 32768) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        std::ostringstream out;
+        size_t lines = 0;
+        while (std::getline(iss, line) && lines <= limit) {
+            out << line << "\n";
+            ++lines;
+        }
+        output = out.str();
+        return true;
+    }
+    return false;
+#else
+    sourceCmd = "ps -eo pid,comm,pcpu,pmem --sort=-pcpu";
+    std::string raw;
+    if (executeReadOnlyArgv({"ps", "-eo", "pid,comm,pcpu,pmem", "--sort=-pcpu"}, raw, 3000, 32768) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        std::ostringstream out;
+        size_t lines = 0;
+        while (std::getline(iss, line) && lines <= limit) {
+            out << line << "\n";
+            ++lines;
+        }
+        output = out.str();
+        return true;
+    }
+    return false;
+#endif
 }
 
 } // namespace ulwai::platform

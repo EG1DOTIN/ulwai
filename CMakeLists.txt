@@ -176,7 +176,7 @@ target_link_libraries(ulwai_core
         ${CMAKE_DL_LIBS}
 )
 if(WIN32)
-    target_link_libraries(ulwai_core PUBLIC user32 shell32 psapi)
+    target_link_libraries(ulwai_core PUBLIC user32 shell32 psapi ws2_32 iphlpapi advapi32)
     target_compile_definitions(ulwai_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
 if(APPLE)

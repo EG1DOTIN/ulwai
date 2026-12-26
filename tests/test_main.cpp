@@ -1424,7 +1424,61 @@ void testLocalQuerySolver() {
     auto tempRes2 = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("cpu temperature"));
     CHECK(tempRes2.ok && !tempRes2.output.empty());
 
-    std::cout << "[PASS] LocalQuerySolver (Phase 1 & 2) tests passed." << std::endl;
+    // 11. Phase 3: Network, Files, Developer Tools, Git & Top Processes
+    CHECK(ulwai::local::isValidHostname("example.com"));
+    CHECK(ulwai::local::isValidHostname("sub-1.example.org"));
+    CHECK(!ulwai::local::isValidHostname("example.com; rm -rf /"));
+    CHECK(!ulwai::local::isValidHostname("-bad.com"));
+    CHECK(!ulwai::local::isValidHostname(""));
+
+    CHECK(ulwai::local::isAllowListedTool("cmake"));
+    CHECK(ulwai::local::isAllowListedTool("git"));
+    CHECK(!ulwai::local::isAllowListedTool("rm"));
+    CHECK(!ulwai::local::isAllowListedTool("bash"));
+    auto badToolRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("tool version: bash"));
+    CHECK(!badToolRes.ok);
+    auto badDnsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("dns lookup bad;cmd"));
+    CHECK(!badDnsRes.ok);
+
+    CHECK(ulwai::local::matchLocalQuery("local ip").taskId == LocalTaskId::LocalIp);
+    CHECK(ulwai::local::matchLocalQuery("dns lookup example.com").taskId == LocalTaskId::DnsLookup);
+    CHECK(ulwai::local::matchLocalQuery("am i online").taskId == LocalTaskId::OnlineCheck);
+    CHECK(ulwai::local::matchLocalQuery("listening ports").taskId == LocalTaskId::ListeningPorts);
+    CHECK(ulwai::local::matchLocalQuery("top processes").taskId == LocalTaskId::TopProcesses);
+    CHECK(ulwai::local::matchLocalQuery("git status").taskId == LocalTaskId::GitSummary);
+    CHECK(ulwai::local::matchLocalQuery("cmake version").taskId == LocalTaskId::ToolVersions);
+    CHECK(ulwai::local::matchLocalQuery("write a script to show listening ports").kind == MatchKind::None);
+
+    // Deterministic filesystem scan tests in isolated temp folder
+    {
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::filesystem::path scanDir = std::filesystem::temp_directory_path() / ("ulwai_scan_" + std::to_string(stamp));
+        std::filesystem::create_directories(scanDir / "sub");
+        {
+            std::ofstream f1(scanDir / "a.cpp");
+            f1 << std::string(120, 'x');
+            std::ofstream f2(scanDir / "b.cpp");
+            f2 << std::string(40, 'y');
+            std::ofstream f3(scanDir / "sub" / "notes.md");
+            f3 << std::string(300, 'z');
+        }
+        auto sumRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("folder summary " + scanDir.string()));
+        CHECK(sumRes.ok && sumRes.output.find("`3`") != std::string::npos);
+        auto bigRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("largest files " + scanDir.string()));
+        CHECK(bigRes.ok && bigRes.output.find("notes.md") != std::string::npos);
+        auto projRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("project stats " + scanDir.string()));
+        CHECK(projRes.ok && projRes.output.find(".cpp") != std::string::npos && projRes.output.find("`2`") != std::string::npos);
+        std::error_code rmEc;
+        std::filesystem::remove_all(scanDir, rmEc);
+    }
+
+    // Tool version check for cmake (always present in build env) & top processes
+    auto toolRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("cmake version"));
+    CHECK(toolRes.ok && !toolRes.output.empty());
+    auto procRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("top processes"));
+    CHECK(procRes.ok && !procRes.output.empty());
+
+    std::cout << "[PASS] LocalQuerySolver (Phase 1, 2 & 3) tests passed." << std::endl;
 }
 
 int main() {

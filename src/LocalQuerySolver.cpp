@@ -15,8 +15,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <random>
 #include <sstream>
 #include <string>
@@ -756,6 +758,302 @@ LocalQueryResult handleTemperatures() {
     return {true, out.str(), cmd, out.str()};
 }
 
+constexpr size_t kMaxFsEntriesScan = 5000;
+
+std::filesystem::path resolveTargetDirectory(const std::string& arg) {
+    std::string t = trim(arg);
+    if (t.empty() || t == "." || t == "here" || t == "this folder" || t == "current folder") {
+        std::error_code ec;
+        auto cwd = std::filesystem::current_path(ec);
+        return ec ? std::filesystem::path(".") : cwd;
+    }
+    return std::filesystem::path(t);
+}
+
+std::string firstLineTrimmed(std::string_view text) {
+    size_t nl = text.find('\n');
+    std::string_view line = (nl == std::string_view::npos) ? text : text.substr(0, nl);
+    return trim(line);
+}
+
+LocalQueryResult handleLocalIp() {
+    const std::string cmd = "Native OS API: getifaddrs | GetAdaptersAddresses";
+    auto entries = platform::getLocalIpAddresses();
+    if (entries.empty()) {
+        return {false, "No active non-loopback network interfaces found.", cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Local IP Addresses:**\n";
+    for (const auto& e : entries) {
+        out << "- **" << e.interfaceName << "** (" << e.family << "): `" << e.address << "`\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleDnsLookup(const std::string& arg) {
+    std::string host = trim(arg);
+    const std::string cmd = "Native OS API: getaddrinfo(\"" + host + "\")";
+    if (!isValidHostname(host)) {
+        return {false, "Invalid hostname. Example: `dns lookup example.com` (letters, digits, '.', '-' only).", cmd, ""};
+    }
+    auto res = platform::resolveDnsHostname(host);
+    if (!res.ok) {
+        return {false, "**DNS Lookup Failed** for `" + host + "`: " + res.error, cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**DNS Lookup for `" << res.host << "`:**\n";
+    for (const auto& ip : res.addresses) {
+        out << "- `" << ip << "`\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleOnlineCheck() {
+    const std::string cmd = "Native OS TCP check: 1.1.1.1:443 / 8.8.8.8:53 (1.5s timeout)";
+    auto res = platform::checkInternetConnectivity(1500);
+    std::ostringstream out;
+    if (res.online) {
+        out << "**Online:** Yes — reached `" << res.target << "` in `" << res.latencyMs << " ms`.";
+    } else {
+        out << "**Online:** No — " << res.detail;
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleListeningPorts() {
+    std::string raw;
+    std::string srcCmd;
+    if (!platform::getListeningPortsSnapshot(raw, srcCmd)) {
+        return {false, "**Listening Ports:** " + raw, srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Listening Ports** (`" << srcCmd << "`):\n```text\n" << raw << "\n```";
+    return {true, out.str(), srcCmd, ""};
+}
+
+LocalQueryResult handleFolderSummary(const std::string& arg) {
+    const std::filesystem::path dir = resolveTargetDirectory(arg);
+    const std::string cmd = "Native C++: std::filesystem::recursive_directory_iterator (max 5,000 entries)";
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return {false, "Directory not found: `" + dir.string() + "`", cmd, ""};
+    }
+
+    size_t entries = 0;
+    size_t files = 0;
+    size_t dirs = 0;
+    uint64_t totalBytes = 0;
+    bool capped = false;
+
+    std::filesystem::recursive_directory_iterator it(
+        dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (++entries > kMaxFsEntriesScan) {
+            capped = true;
+            break;
+        }
+        std::error_code stEc;
+        if (it->is_symlink(stEc)) continue;
+        if (it->is_directory(stEc) && !stEc) {
+            ++dirs;
+        } else if (it->is_regular_file(stEc) && !stEc) {
+            ++files;
+            const auto sz = it->file_size(stEc);
+            if (!stEc) totalBytes += static_cast<uint64_t>(sz);
+        }
+    }
+
+    std::ostringstream out;
+    out << "**Folder Summary (`" << dir.string() << "`):**\n"
+        << "- **Files:** `" << files << "`\n"
+        << "- **Subfolders:** `" << dirs << "`\n"
+        << "- **Total Size:** `" << formatBytesHuman(totalBytes) << "`";
+    if (capped) out << "\n- *(Scan capped at 5,000 entries to stay fast)*";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleLargestFiles(const std::string& arg) {
+    const std::filesystem::path dir = resolveTargetDirectory(arg);
+    const std::string cmd = "Native C++: std::filesystem scan for top 5 largest files (max 5,000 entries)";
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return {false, "Directory not found: `" + dir.string() + "`", cmd, ""};
+    }
+
+    struct FileInfo { uint64_t size; std::string relPath; };
+    std::vector<FileInfo> files;
+    size_t entries = 0;
+    bool capped = false;
+
+    std::filesystem::recursive_directory_iterator it(
+        dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (++entries > kMaxFsEntriesScan) {
+            capped = true;
+            break;
+        }
+        std::error_code stEc;
+        if (it->is_symlink(stEc) || !it->is_regular_file(stEc) || stEc) continue;
+        const uint64_t sz = static_cast<uint64_t>(it->file_size(stEc));
+        if (stEc) continue;
+        std::error_code relEc;
+        auto rel = std::filesystem::relative(it->path(), dir, relEc);
+        files.push_back({sz, relEc ? it->path().filename().string() : rel.string()});
+    }
+
+    std::sort(files.begin(), files.end(), [](const FileInfo& a, const FileInfo& b) {
+        return a.size > b.size;
+    });
+    if (files.size() > 5) files.resize(5);
+
+    std::ostringstream out;
+    out << "**Largest Files in `" << dir.string() << "`:**\n";
+    if (files.empty()) {
+        out << "- *(No regular files found)*";
+    } else {
+        for (const auto& f : files) {
+            out << "- `" << formatBytesHuman(f.size) << "` — `" << f.relPath << "`\n";
+        }
+    }
+    if (capped) out << "\n*(Scan capped at 5,000 entries)*";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleProjectStats(const std::string& arg) {
+    const std::filesystem::path dir = resolveTargetDirectory(arg);
+    const std::string cmd = "Native C++: std::filesystem extension counts (max 5,000 entries, skips .git)";
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return {false, "Directory not found: `" + dir.string() + "`", cmd, ""};
+    }
+
+    std::map<std::string, size_t> extCounts;
+    size_t entries = 0;
+    size_t totalFiles = 0;
+    bool capped = false;
+
+    std::filesystem::recursive_directory_iterator it(
+        dir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code stEc;
+        const std::string fname = it->path().filename().string();
+        if (it->is_directory(stEc) && !stEc && (fname == ".git" || fname == "node_modules")) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (++entries > kMaxFsEntriesScan) {
+            capped = true;
+            break;
+        }
+        if (it->is_symlink(stEc) || !it->is_regular_file(stEc) || stEc) continue;
+        ++totalFiles;
+        std::string ext = toLowerAscii(it->path().extension().string());
+        if (ext.empty()) ext = "(no ext)";
+        ++extCounts[ext];
+    }
+
+    std::vector<std::pair<std::string, size_t>> sorted(extCounts.begin(), extCounts.end());
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first < b.first;
+    });
+    if (sorted.size() > 10) sorted.resize(10);
+
+    std::ostringstream out;
+    out << "**Project Stats (`" << dir.string() << "` — " << totalFiles << " files):**\n";
+    for (const auto& [ext, count] : sorted) {
+        out << "- `" << ext << "`: `" << count << "`\n";
+    }
+    if (capped) out << "\n*(Scan capped at 5,000 entries)*";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleToolVersions(const std::string& arg) {
+    static constexpr const char* kAllTools[] = {
+        "cmake", "g++", "gcc", "clang", "python3", "node", "git", "rustc", "go"
+    };
+    const std::string requested = toLowerAscii(trim(arg));
+    std::vector<std::string> toolsToCheck;
+    if (!requested.empty() && requested != "all") {
+        if (!isAllowListedTool(requested)) {
+            return {false,
+                    "Tool `" + requested + "` is not in the read-only allow-list "
+                    "(allowed: `cmake`, `g++`, `gcc`, `clang`, `python3`, `node`, `git`, `rustc`, `go`).",
+                    "Allow-list validation rejected executable", ""};
+        }
+        toolsToCheck.push_back(requested);
+    } else {
+        for (const char* t : kAllTools) toolsToCheck.emplace_back(t);
+    }
+
+    const std::string cmd = "argv-only read-only: <tool> --version (allow-listed)";
+    std::ostringstream out;
+    out << "**Developer Tool Versions:**\n";
+    size_t found = 0;
+    for (const auto& tool : toolsToCheck) {
+        std::string verOut;
+        const std::vector<std::string> argv = (tool == "go")
+            ? std::vector<std::string>{"go", "version"}
+            : std::vector<std::string>{tool, "--version"};
+        const int rc = platform::executeReadOnlyArgv(argv, verOut, 1500, 4096);
+        if (rc == 0 && !verOut.empty()) {
+            out << "- **" << tool << ":** `" << firstLineTrimmed(verOut) << "`\n";
+            ++found;
+        } else if (toolsToCheck.size() == 1) {
+            out << "- **" << tool << ":** not installed or not in PATH\n";
+        }
+    }
+    if (found == 0 && toolsToCheck.size() > 1) {
+        out << "- *(None of the allow-listed tools were found in PATH)*";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleGitSummary() {
+    const std::string cmd = "argv-only: git rev-parse --abbrev-ref HEAD; git status --short; git log -1 --oneline";
+    std::string branchOut;
+    if (platform::executeReadOnlyArgv({"git", "rev-parse", "--abbrev-ref", "HEAD"}, branchOut, 2000, 4096) != 0) {
+        return {false, "**Git Summary:** Not inside a git repository (or `git` is not installed).", cmd, ""};
+    }
+    std::string statusOut;
+    (void)platform::executeReadOnlyArgv({"git", "status", "--short"}, statusOut, 2000, 16384);
+    std::string logOut;
+    (void)platform::executeReadOnlyArgv({"git", "log", "-1", "--oneline"}, logOut, 2000, 4096);
+
+    size_t changedCount = 0;
+    std::istringstream iss(statusOut);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!trim(line).empty()) ++changedCount;
+    }
+
+    std::ostringstream out;
+    out << "**Git Summary:**\n"
+        << "- **Branch:** `" << firstLineTrimmed(branchOut) << "`\n"
+        << "- **Last Commit:** `" << (logOut.empty() ? "(none)" : firstLineTrimmed(logOut)) << "`\n"
+        << "- **Modified / Untracked Files:** `" << changedCount << "`";
+    if (!trim(statusOut).empty()) {
+        std::string preview = statusOut;
+        if (preview.size() > 1200) preview = preview.substr(0, 1200) + "\n...[truncated]";
+        out << "\n```text\n" << trim(preview) << "\n```";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleTopProcesses() {
+    std::string raw;
+    std::string srcCmd;
+    if (!platform::getTopProcessesSnapshot(raw, srcCmd, 5)) {
+        return {false, "Unable to read process list on this platform.", srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Top 5 Processes** (`" << srcCmd << "`):\n```text\n" << trim(raw) << "\n```";
+    return {true, out.str(), srcCmd, ""};
+}
+
 } // namespace
 
 // ─── Public Policy Helpers ────────────────────────────────────────────────────
@@ -818,6 +1116,28 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "battery status", "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus", false},
         {LocalTaskId::Temperatures, "System & Hardware", "System Temperatures",
          "cpu temperature", "Native OS API: /sys/class/thermal/thermal_zone*/temp", false},
+        {LocalTaskId::TopProcesses, "System & Hardware", "Top 5 Processes",
+         "top processes", "argv-only: ps (POSIX) | tasklist /FO CSV /NH (Windows)", false},
+
+        {LocalTaskId::LocalIp, "Network", "Local IP Addresses",
+         "local ip", "Native OS API: getifaddrs | GetAdaptersAddresses", false},
+        {LocalTaskId::DnsLookup, "Network", "DNS Lookup...",
+         "dns lookup example.com", "Native OS API: getaddrinfo", true},
+        {LocalTaskId::OnlineCheck, "Network", "Internet Connectivity Check",
+         "am i online", "Native OS TCP check: 1.1.1.1:443 / 8.8.8.8:53 (1.5s timeout)", false},
+        {LocalTaskId::ListeningPorts, "Network", "Listening TCP Ports",
+         "listening ports", "argv-only: ss -tln | lsof -iTCP -sTCP:LISTEN -P -n | netstat -ano", false},
+
+        {LocalTaskId::FolderSummary, "Files & Developer", "Folder Summary (cwd)",
+         "folder summary", "Native C++: std::filesystem scan (max 5,000 entries)", false},
+        {LocalTaskId::LargestFiles, "Files & Developer", "Top 5 Largest Files (cwd)",
+         "largest files", "Native C++: std::filesystem scan (max 5,000 entries)", false},
+        {LocalTaskId::ProjectStats, "Files & Developer", "Project File Stats (cwd)",
+         "project stats", "Native C++: std::filesystem extension counts (max 5,000 entries)", false},
+        {LocalTaskId::ToolVersions, "Files & Developer", "Developer Tool Versions",
+         "tool versions", "argv-only read-only: <tool> --version (allow-listed)", false},
+        {LocalTaskId::GitSummary, "Files & Developer", "Git Repository Summary",
+         "git status", "argv-only: git rev-parse / status --short / log -1 --oneline", false},
     };
     return kTasks;
 }
@@ -995,6 +1315,28 @@ std::string computeSha256Hex(std::string_view data) {
     return ss.str();
 }
 
+bool isValidHostname(std::string_view hostname) noexcept {
+    if (hostname.empty() || hostname.size() > 253) return false;
+    if (hostname.front() == '-' || hostname.back() == '-' || hostname.front() == '.') return false;
+    for (unsigned char c : hostname) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool isAllowListedTool(std::string_view toolName) noexcept {
+    static constexpr std::string_view kAllowed[] = {
+        "cmake", "g++", "gcc", "clang", "python3", "node", "git", "rustc", "go"
+    };
+    const std::string lower = toLowerAscii(trim(toolName));
+    for (std::string_view a : kAllowed) {
+        if (lower == a) return true;
+    }
+    return false;
+}
+
 // ─── Matcher (Zero Side Effects) ──────────────────────────────────────────────
 LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     LocalMatch none;
@@ -1040,6 +1382,14 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     if (lower.starts_with("calc ") || lower.starts_with("calculate ") || lower.starts_with("math ")) {
         size_t sp = trimmed.find(' ');
         return makeMatch(LocalTaskId::Calculate, MatchKind::Exact, trim(trimmed.substr(sp + 1)));
+    }
+    if (lower.starts_with("dns lookup ") || lower.starts_with("dns ") || lower.starts_with("nslookup ")) {
+        const size_t sp = trimmed.rfind(' ');
+        return makeMatch(LocalTaskId::DnsLookup, MatchKind::Exact, trim(trimmed.substr(sp + 1)));
+    }
+    if (lower.starts_with("tool version:") || lower.starts_with("check tool ")) {
+        const size_t pos = lower.starts_with("tool version:") ? 13 : 11;
+        return makeMatch(LocalTaskId::ToolVersions, MatchKind::Exact, trim(trimmed.substr(pos)));
     }
 
     // Suppress natural-language matches when user clearly wants explanation/code generation
@@ -1152,6 +1502,56 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
         return makeMatch(LocalTaskId::Temperatures, kind);
     }
 
+    // Phase 3: Network, Developer, Files & Process tasks
+    if (containsWord(lower, "local ip") || containsWord(lower, "my ip") ||
+        containsWord(lower, "ip address") || containsWord(lower, "lan ip") || lower == "ip") {
+        return makeMatch(LocalTaskId::LocalIp, hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact);
+    }
+    if (containsWord(lower, "am i online") || containsWord(lower, "internet check") ||
+        containsWord(lower, "check internet") || containsWord(lower, "online check") ||
+        containsWord(lower, "check connectivity")) {
+        return makeMatch(LocalTaskId::OnlineCheck, hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact);
+    }
+    if (containsWord(lower, "listening ports") || containsWord(lower, "open ports") ||
+        containsWord(lower, "active ports") || lower == "ports") {
+        return makeMatch(LocalTaskId::ListeningPorts, MatchKind::Exact);
+    }
+    if (containsWord(lower, "top processes") || containsWord(lower, "running processes") ||
+        containsWord(lower, "heavy processes") || containsWord(lower, "top 5 processes")) {
+        return makeMatch(LocalTaskId::TopProcesses, hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact);
+    }
+    if (containsWord(lower, "folder summary") || containsWord(lower, "directory summary") ||
+        containsWord(lower, "dir summary") || containsWord(lower, "folder size")) {
+        std::string arg;
+        if (lower.starts_with("folder summary ")) arg = trim(trimmed.substr(15));
+        return makeMatch(LocalTaskId::FolderSummary, MatchKind::Exact, std::move(arg));
+    }
+    if (containsWord(lower, "largest files") || containsWord(lower, "biggest files")) {
+        std::string arg;
+        if (lower.starts_with("largest files ")) arg = trim(trimmed.substr(14));
+        return makeMatch(LocalTaskId::LargestFiles, MatchKind::Exact, std::move(arg));
+    }
+    if (containsWord(lower, "project stats") || containsWord(lower, "file stats") ||
+        containsWord(lower, "code stats") || containsWord(lower, "extension counts")) {
+        std::string arg;
+        if (lower.starts_with("project stats ")) arg = trim(trimmed.substr(14));
+        return makeMatch(LocalTaskId::ProjectStats, MatchKind::Exact, std::move(arg));
+    }
+    if (containsWord(lower, "tool versions") || containsWord(lower, "dev tools") ||
+        containsWord(lower, "compiler versions")) {
+        return makeMatch(LocalTaskId::ToolVersions, MatchKind::Exact);
+    }
+    if (lower == "cmake version" || lower == "gcc version" || lower == "g++ version" ||
+        lower == "clang version" || lower == "python3 version" || lower == "node version" ||
+        lower == "git version" || lower == "rustc version" || lower == "go version") {
+        const size_t sp = lower.find(' ');
+        return makeMatch(LocalTaskId::ToolVersions, MatchKind::Exact, lower.substr(0, sp));
+    }
+    if (containsWord(lower, "git summary") || containsWord(lower, "git status") ||
+        containsWord(lower, "git branch") || containsWord(lower, "last git commit")) {
+        return makeMatch(LocalTaskId::GitSummary, MatchKind::Exact);
+    }
+
     return none;
 }
 
@@ -1196,6 +1596,16 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         case LocalTaskId::OsUptime:       return handleOsUptime();
         case LocalTaskId::BatteryStatus:  return handleBatteryStatus();
         case LocalTaskId::Temperatures:   return handleTemperatures();
+        case LocalTaskId::LocalIp:        return handleLocalIp();
+        case LocalTaskId::DnsLookup:      return handleDnsLookup(match.argument);
+        case LocalTaskId::OnlineCheck:    return handleOnlineCheck();
+        case LocalTaskId::ListeningPorts: return handleListeningPorts();
+        case LocalTaskId::FolderSummary:  return handleFolderSummary(match.argument);
+        case LocalTaskId::LargestFiles:   return handleLargestFiles(match.argument);
+        case LocalTaskId::ProjectStats:   return handleProjectStats(match.argument);
+        case LocalTaskId::ToolVersions:   return handleToolVersions(match.argument);
+        case LocalTaskId::GitSummary:     return handleGitSummary();
+        case LocalTaskId::TopProcesses:   return handleTopProcesses();
         default:
             return {false, "Local task is not implemented in this phase.", "", ""};
     }
