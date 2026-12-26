@@ -28,6 +28,7 @@
  */
 
 #include "ulwai/cli/CliRunner.hpp"
+#include "ulwai/WebSearchRag.hpp"
 #include "ulwai/Platform.hpp"
 #include "ulwai/Utils.hpp"
 #include "ulwai/Version.hpp"
@@ -52,10 +53,12 @@ void CliRunner::printHelp() const {
               << "  ulwai --gui                         Launch Desktop Chat Interface\n"
               << "  ulwai --cli                         Launch Interactive Terminal Chat REPL\n\n"
               << "\033[1mOPTIONS:\033[0m\n"
-              << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface)\n"
+              << "  -m <engine>           AI engine (pollinations, duckduckgo, ollama, openai, openrouter, gemini, groq)\n"
               << "  --model <name>        Model name (for pollinations: openai, openai-fast, gpt-oss)\n"
               << "  -s, --shell           Shell mode: generates command and prompts to execute\n"
               << "  -c, --code            Code mode: output code only, minimal explanations\n"
+              << "  -w, --web             Web Search RAG: retrieve live sources with BM25 citations\n"
+              << "  --web-source <src>    Search source (auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng)\n"
               << "  -f <file>             Attach file content as context with your query\n"
               << "  --system <prompt>     Custom system prompt / instructions\n"
               << "  --api-key <key>       API key (overrides saved config)\n"
@@ -67,9 +70,9 @@ void CliRunner::printHelp() const {
               << "  duckduckgo            Instant search answers & definitions (Free, No API key)\n"
               << "  ollama                Local Ollama / llama.cpp models on localhost:11434 (Free, Offline)\n"
               << "  openai                OpenAI API or any OpenAI-compatible server (vLLM, LM Studio, etc.)\n"
-              << "  openrouter            OpenRouter multi-model aggregator (Claude, Llama, Gemini, etc.)\n"
-              << "  grok                  xAI Grok API\n"
-              << "  huggingface           Hugging Face Inference API\n\n"
+              << "  openrouter            OpenRouter multi-model aggregator (free :free tier models available)\n"
+              << "  gemini                Google Gemini API (AI Studio, free tier available)\n"
+              << "  groq                  Groq Cloud API (fast free rate-limited tier)\n\n"
               << "\033[1mEXAMPLES:\033[0m\n"
               << "  " << config_.app_name << " \"Explain quantum computing in simple terms\"\n"
               << "  " << config_.app_name << " -m pollinations --model mistral \"Write a sorting algorithm in C++\"\n"
@@ -88,6 +91,7 @@ int CliRunner::run(int argc, char* argv[]) {
     std::string filePath;
     bool isShellMode = false;
     bool isCodeMode = false;
+    bool webSearch = false;
     bool openConfig = false;
     std::string customConfigPath;
     std::string userPrompt;
@@ -114,6 +118,11 @@ int CliRunner::run(int argc, char* argv[]) {
             isShellMode = true;
         } else if (arg == "-c" || arg == "--code") {
             isCodeMode = true;
+        } else if (arg == "-w" || arg == "--web") {
+            webSearch = true;
+        } else if (arg == "--web-source" && i + 1 < argc) {
+            config_.web_search_provider = std::string(rag::searchProviderToId(rag::parseSearchProvider(argv[++i])));
+            webSearch = true;
         } else if (arg == "-f" && i + 1 < argc) {
             filePath = argv[++i];
         } else if (arg == "--system" && i + 1 < argc) {
@@ -145,22 +154,23 @@ int CliRunner::run(int argc, char* argv[]) {
     if (!apiKey.empty()) {
         if (engine == "openai") config_.openai.api_key = apiKey;
         else if (engine == "openrouter") config_.openrouter.api_key = apiKey;
-        else if (engine == "grok") config_.grok.api_key = apiKey;
-        else if (engine == "huggingface") config_.huggingface.api_key = apiKey;
+        else if (engine == "gemini") config_.gemini.api_key = apiKey;
+        else if (engine == "groq") config_.groq.api_key = apiKey;
     }
     if (!model.empty()) {
         if (engine == "pollinations" || engine == "free") config_.pollinations.model = model;
         else if (engine == "openai") config_.openai.model = model;
         else if (engine == "ollama") config_.ollama.model = model;
         else if (engine == "openrouter") config_.openrouter.model = model;
-        else if (engine == "grok") config_.grok.model = model;
-        else if (engine == "huggingface") config_.huggingface.model = model;
+        else if (engine == "gemini") config_.gemini.model = model;
+        else if (engine == "groq") config_.groq.model = model;
     }
 
     if (launchInteractive) {
         return runInteractive();
     }
 
+    const std::string rawWebQuery = userPrompt;
     if (!filePath.empty()) {
         bool readOk = false;
         std::string content = utils::readFileContents(filePath, utils::kDefaultMaxFileReadBytes, &readOk);
@@ -177,7 +187,7 @@ int CliRunner::run(int argc, char* argv[]) {
         return 0;
     }
 
-    return executeSinglePrompt(userPrompt, engine, systemPrompt, isShellMode, isCodeMode);
+    return executeSinglePrompt(userPrompt, engine, systemPrompt, isShellMode, isCodeMode, webSearch, rawWebQuery);
 }
 
 int CliRunner::executeSinglePrompt(
@@ -185,7 +195,9 @@ int CliRunner::executeSinglePrompt(
     const std::string& engine,
     const std::string& systemPrompt,
     bool isShellMode,
-    bool isCodeMode)
+    bool isCodeMode,
+    bool webSearch,
+    const std::string& webQuery)
 {
     std::string sys = systemPrompt;
     if (isShellMode) {
@@ -194,6 +206,25 @@ int CliRunner::executeSinglePrompt(
               "Prefer non-interactive flags when appropriate. No explanations, no markdown fences, no formatting.";
     } else if (isCodeMode && sys.empty()) {
         sys = "You are an expert programmer. Provide ONLY the code without explanations or prose.";
+    }
+
+    std::string sourcesFooter;
+    if (webSearch) {
+        rag::WebSearchOptions webOpts;
+        webOpts.provider = rag::parseSearchProvider(config_.web_search_provider);
+        std::cout << "\033[1;34m[Web Search]\033[0m Searching via "
+                  << rag::searchProviderLabel(webOpts.provider) << "...\r" << std::flush;
+        auto ragRes = rag::runWebSearchRag(webQuery.empty() ? prompt : webQuery, webOpts);
+        std::cout << "\r\033[K";
+        if (ragRes.ok) {
+            if (!sys.empty()) sys += "\n\n";
+            sys += ragRes.contextPrompt;
+            if (!isShellMode) {
+                sourcesFooter = ragRes.sourcesMarkdown;
+            }
+        } else {
+            std::cerr << "\033[1;33m[Web Search Warning]\033[0m " << ragRes.error << "\n";
+        }
     }
 
     auto client = ConversationManager::createClient(engine, config_);
@@ -245,6 +276,10 @@ int CliRunner::executeSinglePrompt(
             result = client->chat(msgs, sys, nullptr);
             std::cout << result;
         }
+        if (!sourcesFooter.empty()) {
+            std::cout << sourcesFooter;
+            result += sourcesFooter;
+        }
         std::cout << "\n";
 
         conversation_.addMessage(Role::User, prompt);
@@ -257,10 +292,11 @@ int CliRunner::executeSinglePrompt(
 int CliRunner::runInteractive() {
     std::cout << "\033[1;36m=== " << config_.app_name << " Interactive Terminal Session ===\033[0m\n"
               << "Type your prompt and press Enter.\n"
-              << "Commands: /new (new chat), /engine <name>, /model <name>, /clear, /exit\n\n";
+              << "Commands: /new (new chat), /engine <name>, /model <name>, /web [on|off|<src>], /clear, /exit\n\n";
 
     conversation_.newSession("Terminal Session");
     std::string currentEngine = config_.default_engine;
+    bool webSearchEnabled = false;
 
     while (true) {
         std::string currentModel = config_.resolveModel(currentEngine);
@@ -294,12 +330,12 @@ int CliRunner::runInteractive() {
             eng = (start == std::string::npos) ? "" : eng.substr(start, end - start + 1);
             if (eng == "pollinations" || eng == "free" || eng == "duckduckgo" || eng == "duck" ||
                 eng == "ollama" || eng == "openai" || eng == "openrouter" ||
-                eng == "grok" || eng == "huggingface") {
+                eng == "gemini" || eng == "groq") {
                 currentEngine = (eng == "free") ? "pollinations" : ((eng == "duck") ? "duckduckgo" : eng);
                 std::cout << "Engine switched to: " << currentEngine << "\n\n";
             } else {
                 std::cout << "\033[1;31mUnknown engine: " << eng << "\033[0m\n"
-                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, grok, huggingface\n\n";
+                          << "Available: pollinations, duckduckgo, ollama, openai, openrouter, gemini, groq\n\n";
             }
             continue;
         }
@@ -316,17 +352,55 @@ int CliRunner::runInteractive() {
             else if (currentEngine == "openai") config_.openai.model = newModel;
             else if (currentEngine == "ollama") config_.ollama.model = newModel;
             else if (currentEngine == "openrouter") config_.openrouter.model = newModel;
-            else if (currentEngine == "grok") config_.grok.model = newModel;
-            else if (currentEngine == "huggingface") config_.huggingface.model = newModel;
+            else if (currentEngine == "gemini") config_.gemini.model = newModel;
+            else if (currentEngine == "groq") config_.groq.model = newModel;
             std::cout << "Model set to: " << newModel << "\n\n";
             continue;
         }
 
+        if (line == "/web" || line.starts_with("/web ")) {
+            std::string arg = (line.size() > 5) ? line.substr(5) : "";
+            auto s = arg.find_first_not_of(" \t\r\n");
+            auto e = arg.find_last_not_of(" \t\r\n");
+            arg = (s == std::string::npos) ? "" : arg.substr(s, e - s + 1);
+            if (arg == "on" || arg == "1" || arg == "true") {
+                webSearchEnabled = true;
+            } else if (arg == "off" || arg == "0" || arg == "false") {
+                webSearchEnabled = false;
+            } else if (!arg.empty()) {
+                auto sp = rag::parseSearchProvider(arg);
+                config_.web_search_provider = std::string(rag::searchProviderToId(sp));
+                webSearchEnabled = true;
+            } else {
+                webSearchEnabled = !webSearchEnabled;
+            }
+            std::cout << "Web Search RAG: " << (webSearchEnabled ? "ON" : "OFF")
+                      << " (source: " << config_.web_search_provider << ")\n\n";
+            continue;
+        }
         conversation_.addMessage(Role::User, line);
         auto client = ConversationManager::createClient(currentEngine, config_);
         if (!client) {
             std::cout << "\033[1;31mError creating client for " << currentEngine << "\033[0m\n\n";
             continue;
+        }
+
+        std::string sys = config_.system_prompt;
+        std::string sourcesFooter;
+        if (webSearchEnabled) {
+            rag::WebSearchOptions webOpts;
+            webOpts.provider = rag::parseSearchProvider(config_.web_search_provider);
+            std::cout << "\033[1;34m[Web Search]\033[0m Searching via "
+                      << rag::searchProviderLabel(webOpts.provider) << "...\r" << std::flush;
+            auto ragRes = rag::runWebSearchRag(line, webOpts);
+            std::cout << "\r\033[K";
+            if (ragRes.ok) {
+                if (!sys.empty()) sys += "\n\n";
+                sys += ragRes.contextPrompt;
+                sourcesFooter = ragRes.sourcesMarkdown;
+            } else {
+                std::cout << "\033[1;33m[Web Search Warning]\033[0m " << ragRes.error << "\n";
+            }
         }
 
         std::cout << "\033[1;35mAI: \033[0m";
@@ -336,10 +410,14 @@ int CliRunner::runInteractive() {
             auto onToken = [](std::string_view token) {
                 std::cout << token << std::flush;
             };
-            response = client->chat(msgs, config_.system_prompt, onToken);
+            response = client->chat(msgs, sys, onToken);
         } else {
-            response = client->chat(msgs, config_.system_prompt, nullptr);
+            response = client->chat(msgs, sys, nullptr);
             std::cout << response;
+        }
+        if (!sourcesFooter.empty()) {
+            std::cout << sourcesFooter;
+            response += sourcesFooter;
         }
         std::cout << "\n\n";
         conversation_.addMessage(Role::Assistant, response, false, "", false, currentEngine, config_.resolveModel(currentEngine));

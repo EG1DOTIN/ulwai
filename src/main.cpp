@@ -49,10 +49,50 @@
 #ifdef ULWAI_ENABLE_GUI
 #include <QApplication>
 #include <QFont>
+#include <QPalette>
+#include <QColor>
 #include <QStringList>
 #include <QtGlobal>
 #include <QMessageLogContext>
 #include "ulwai/ui/MainWindow.hpp"
+
+static void applyGlobalDarkPalette(QApplication& app) {
+    app.setStyle("Fusion");
+    QPalette pal;
+    const QColor windowBg("#171717");
+    const QColor baseBg("#141418");
+    const QColor altBg("#1f1f24");
+    const QColor buttonBg("#26262b");
+    const QColor textFg("#ececec");
+    const QColor mutedFg("#71717a");
+    const QColor tooltipBg("#202026");
+
+    pal.setColor(QPalette::Window, windowBg);
+    pal.setColor(QPalette::WindowText, textFg);
+    pal.setColor(QPalette::Base, baseBg);
+    pal.setColor(QPalette::AlternateBase, altBg);
+    pal.setColor(QPalette::ToolTipBase, tooltipBg);
+    pal.setColor(QPalette::ToolTipText, QColor("#f4f4f5"));
+    pal.setColor(QPalette::Text, textFg);
+    pal.setColor(QPalette::Button, buttonBg);
+    pal.setColor(QPalette::ButtonText, textFg);
+    pal.setColor(QPalette::BrightText, QColor("#ffffff"));
+    pal.setColor(QPalette::Link, QColor("#38bdf8"));
+    pal.setColor(QPalette::Highlight, QColor("#0f766e"));
+    pal.setColor(QPalette::HighlightedText, QColor("#ffffff"));
+    pal.setColor(QPalette::PlaceholderText, QColor("#71717a"));
+
+    pal.setColor(QPalette::Disabled, QPalette::WindowText, mutedFg);
+    pal.setColor(QPalette::Disabled, QPalette::Text, mutedFg);
+    pal.setColor(QPalette::Disabled, QPalette::ButtonText, mutedFg);
+    pal.setColor(QPalette::Disabled, QPalette::Highlight, QColor("#2a2a30"));
+    pal.setColor(QPalette::Disabled, QPalette::HighlightedText, mutedFg);
+    pal.setColor(QPalette::Mid, QColor("#383842"));
+    pal.setColor(QPalette::Dark, QColor("#111114"));
+    pal.setColor(QPalette::Shadow, QColor("#0a0a0c"));
+
+    app.setPalette(pal);
+}
 
 static void qtMessageOutput(QtMsgType type, const QMessageLogContext& context, const QString& msg) {
     ulwai::LogLevel level = ulwai::LogLevel::Info;
@@ -110,8 +150,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--cli" || arg == "-h" || arg == "--help" ||
                    arg == "-v" || arg == "--version" || arg == "-c" ||
                    arg == "--code" || arg == "-s" || arg == "--shell" ||
+                   arg == "-w" || arg == "--web" || arg == "--web-source" ||
+                   arg == "--model" || arg == "--api-key" ||
                    arg == "-f" || arg == "-m" || arg == "--system" ||
-                   arg == "--config" || arg[0] != '-') {
+                   arg == "--config" || (!arg.empty() && arg[0] != '-')) {
             hasCliFlags = true;
         }
     }
@@ -131,8 +173,10 @@ int main(int argc, char* argv[]) {
     if ((forceGui || (!hasCliFlags && argc == 1)) && hasDisplay) {
         QApplication app(argc, argv);
         installQtMessageHandler();
+        applyGlobalDarkPalette(app);
 
-        // Register multilingual font fallbacks so Devanagari/Hindi (script 11) is shaped properly on Linux
+        // Register cross-platform font fallbacks (Linux Devanagari/Hindi, macOS, Windows)
+        QFont::insertSubstitutions("Noto Sans", QStringList{"Segoe UI", ".AppleSystemUIFont", "Helvetica Neue", "DejaVu Sans", "Liberation Sans", "sans-serif"});
         QFont::insertSubstitutions("Segoe UI", QStringList{"Noto Sans Devanagari", "Noto Sans", "DejaVu Sans", "Liberation Sans", "sans-serif"});
         QFont::insertSubstitutions("Roboto", QStringList{"Noto Sans Devanagari", "Noto Sans", "DejaVu Sans", "Liberation Sans", "sans-serif"});
 

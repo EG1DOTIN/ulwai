@@ -35,8 +35,8 @@
 #include "ulwai/OpenAIClient.hpp"
 #include "ulwai/OpenRouterClient.hpp"
 #include "ulwai/PollinationsClient.hpp"
-#include "ulwai/GrokClient.hpp"
-#include "ulwai/HuggingfaceClient.hpp"
+#include "ulwai/GeminiClient.hpp"
+#include "ulwai/GroqClient.hpp"
 
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -188,20 +188,20 @@ std::unique_ptr<IApiClient> ConversationManager::createClient(
             config.max_tokens
         );
     }
-    if (eng == "grok") {
-        return std::make_unique<GrokClient>(
-            config.grok.api_key,
-            config.grok.model,
-            config.grok.endpoint,
+    if (eng == "gemini") {
+        return std::make_unique<GeminiClient>(
+            config.gemini.api_key,
+            config.gemini.model,
+            config.gemini.endpoint,
             config.temperature,
             config.max_tokens
         );
     }
-    if (eng == "huggingface") {
-        return std::make_unique<HuggingfaceClient>(
-            config.huggingface.api_key,
-            config.huggingface.model,
-            config.huggingface.endpoint,
+    if (eng == "groq") {
+        return std::make_unique<GroqClient>(
+            config.groq.api_key,
+            config.groq.model,
+            config.groq.endpoint,
             config.temperature,
             config.max_tokens
         );

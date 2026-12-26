@@ -30,7 +30,9 @@ private:
         const std::string& engine,
         const std::string& systemPrompt,
         bool isShellMode,
-        bool isCodeMode);
+        bool isCodeMode,
+        bool webSearch = false,
+        const std::string& webQuery = "");
 };
 
 } // namespace ulwai::cli

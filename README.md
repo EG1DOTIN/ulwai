@@ -34,10 +34,13 @@
   - **Pollinations.ai (Default Free Generative AI):** Free, fast cloud AI text & code generation with zero API keys required and multiple model options (`openai`, `openai-fast`, `gpt-oss`).
   - **DuckDuckGo:** Free, instant search definitions, facts, math, unit conversions (no API key required).
   - **Ollama / llama.cpp:** Local offline private inference on `localhost:11434` or custom endpoints.
-  - **OpenAI & Compatible:** Full support for OpenAI (`gpt-4o-mini`, `gpt-4o`, `gpt-3.5-turbo`) or any OpenAI-compatible API (LM Studio, vLLM, llama.cpp server, Groq, DeepSeek, LocalAI).
-  - **OpenRouter:** Access hundreds of top open-source and proprietary models through a single aggregator.
-  - **xAI Grok:** Native xAI Grok API support (`grok-beta`, `grok-2`).
-  - **Hugging Face:** Hugging Face Serverless Inference API.
+  - **Google Gemini (AI Studio):** Free tier available for select models (e.g., `gemini-2.5-flash`) without adding a billing card.
+  - **Groq:** Free rate-limited tier for fast open-weight models (`openai/gpt-oss-120b`, Qwen, etc.).
+  - **OpenRouter:** Access a free tier pool (models tagged `:free` with daily request limits) plus hundreds of other models through a single aggregator.
+  - **OpenAI-Compatible (Custom / Local):** Connect to free local servers (LM Studio, vLLM, llama.cpp server, LocalAI) or GitHub Models. (Official `api.openai.com` requires paid billing.)
+- **Web Search RAG (Optional, Zero New Deps):**
+  - Parallel official JSON search (`DuckDuckGo Instant Answer + Wikipedia + Stack Overflow` keyless by default, plus `Tavily` / `SearXNG`), overlapping in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` source citations.
+  - Zero-RAM manual workflow via **`↗` Open in Browser** and **`📋` Paste Context** (supports copied text or a single `http(s)://` URL).
 - **Shell Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
 - **Portability:** Strictly cross-platform C++20 (Linux, Windows, macOS). No hardcoded system paths; all configurations and history are managed relative to user config standards (`~/.config/ulwai` on Linux/macOS, `%APPDATA%\ulwai` on Windows).
 - **Standalone CLI Binary (`ulwai-cli`):** Zero Qt dependencies; can be compiled and deployed on headless servers, containers, or legacy systems with tiny footprint (<15 MB RAM, ~700 KB binary).
@@ -52,8 +55,9 @@ Comprehensive architectural and engineering documentation is available in the [`
 | :--- | :--- |
 | 🏗️ [**Architecture & Design**](docs/ARCHITECTURE.md) | Component hierarchy, dual-mode branching, low-memory optimizations (~40–90 MB typical GUI), and Mermaid diagrams. |
 | ⚡ [**Query Flow & Streaming**](docs/QUERY_FLOW.md) | Sequence diagrams of async `AiWorker` streaming, SSE chunk parsing, and safe shell execution approval loop. |
-| 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | In-depth guide to all 7 backends (Pollinations, DuckDuckGo, Ollama, OpenAI, OpenRouter, Grok, Hugging Face). |
-| 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (35+ suites) and multi-OS GitHub Actions workflow specification. |
+| 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | Step-by-step setup & API key generation guide for all 7 backends (Pollinations, DuckDuckGo, Ollama, Gemini, Groq, OpenRouter, OpenAI-Compatible). |
+| 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (including Web Search RAG & BM25) and multi-OS GitHub Actions workflow specification. |
+| 📝 [**Release Notes (v2.2.0)**](docs/progress/release-notes-v2.2.0.md) | Latest changes: free-tier cloud providers, Web Search RAG, and dark UI polish. |
 | 📦 [**Third-Party Libraries**](THIRD_PARTY.md) | Inventory of minimal external libraries (MD4C, nlohmann/json, libcurl, Qt 6) and zero-bloat philosophy. |
 
 ---
@@ -171,7 +175,7 @@ Run `./build/ulwai` or `./build/ulw-ai-assistant` without arguments in an active
 1. **Starting a New Chat:**
    - Click `＋ New Chat` at the top of the left sidebar to start a clean session.
 2. **Switching AI Models & Engines:**
-   - Use the dropdown in the top navigation bar to select between **Pollinations (Free)**, **DuckDuckGo**, **Ollama (Local)**, **OpenAI**, **OpenRouter**, **Grok**, or **Hugging Face**.
+   - Use the dropdown in the top navigation bar to select between **Pollinations (Free)**, **DuckDuckGo**, **Ollama (Local)**, **OpenAI**, **OpenRouter**, **Google Gemini**, or **Groq**.
 3. **One-Click Code Copy:**
    - Every generated code block is displayed with syntax highlighting and a language badge. Hover over the top bar of the code block and click `Copy` to immediately copy the snippet to your system clipboard.
 4. **Attaching Files for Analysis:**
@@ -231,15 +235,31 @@ Injects local file contents into the prompt context for explanation, debugging, 
 ./build/ulwai -f src/Platform.cpp "Audit this code for potential memory leaks or dangling pointers"
 ```
 
-### 5. Interactive Terminal Chat REPL (`--cli`)
+### 5. Web Search RAG & Manual Context (`-w`, `--web`, `--web-source`)
+
+Opt-in live retrieval with in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` citations (0 ms overhead when off):
+
+```bash
+# Default auto mode (Tavily/SearXNG if configured, else DuckDuckGo IA + Wikipedia + Stack Overflow in parallel)
+./build/ulwai-cli --web -m gemini "c++20 ranges"
+
+# Target a specific source (auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng)
+./build/ulwai-cli --web-source stackoverflow "std::span usage"
+```
+
+### 6. Interactive Terminal Chat REPL (`--cli`)
+
 Launch an interactive, multi-turn conversational session right in your terminal:
+
 ```bash
 ./build/ulwai --cli
 ```
+
 Available in-session REPL commands:
 - `/new` – Start a new conversation thread
-- `/engine <name>` – Switch active engine (e.g. `/engine ollama` or `/engine openai`)
-- `/model <name>` – Switch active model (e.g. `/model gpt-4o`)
+- `/engine <name>` – Switch active engine (e.g. `/engine ollama` or `/engine gemini`)
+- `/model <name>` – Switch active model (e.g. `/model gemini-2.5-flash`)
+- `/web [on|off|<src>]` – Toggle Web Search RAG or switch search source
 - `/clear` – Clear conversation context memory
 - `/exit` or `Ctrl+C` – Exit interactive session
 
@@ -304,21 +324,25 @@ Available in-session REPL commands:
   ./build/ulwai -m openrouter --model "meta-llama/llama-3.1-8b-instruct:free" "Hello!"
   ```
 
-### 6. xAI Grok
-- **Status:** Requires API key from `https://console.x.ai`.
+### 6. Google Gemini API (AI Studio)
+- **Status:** Free tier available for select models without adding a billing card (`https://aistudio.google.com/apikey`).
+- **Endpoint:** `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`
 - **Setup:**
   ```bash
-  export XAI_API_KEY="xai-..."
-  ./build/ulwai -m grok --model grok-beta "What are the latest discoveries in astrophysics?"
+  export GEMINI_API_KEY="AIza..."
+  ./build/ulwai -m gemini --model "gemini-2.5-flash" "Hi Gemini"
   ```
 
-### 7. Hugging Face Inference API
-- **Status:** Requires token from `https://huggingface.co/settings/tokens`.
+### 7. Groq Cloud API
+- **Status:** Free rate-limited tier for fast open-weight models (`https://console.groq.com/keys`).
+- **Endpoint:** `https://api.groq.com/openai/v1/chat/completions`
 - **Setup:**
   ```bash
-  export HF_TOKEN="hf_..."
-  ./build/ulwai -m huggingface --model "mistralai/Mistral-7B-Instruct-v0.2" "Hi Mistral"
+  export GROQ_API_KEY="gsk_..."
+  ./build/ulwai -m groq --model "openai/gpt-oss-120b" "Hi Groq"
   ```
+
+> See [`docs/ENGINE_GUIDE.md`](docs/ENGINE_GUIDE.md) for click-by-click API key generation steps, free-tier quotas, and troubleshooting.
 
 ---
 
@@ -349,6 +373,8 @@ All user settings, preferences, and session histories are saved strictly accordi
   "theme": "dark",
   "stream_output": true,
   "font_size": 13,
+  "chat_sort_latest_first": false,
+  "web_search_provider": "auto",
   "pollinations": {
     "endpoint": "https://text.pollinations.ai/openai",
     "model": "openai"
@@ -367,15 +393,15 @@ All user settings, preferences, and session histories are saved strictly accordi
     "endpoint": "https://openrouter.ai/api/v1/chat/completions",
     "model": "meta-llama/llama-3.1-8b-instruct:free"
   },
-  "grok": {
-    "api_key": "xai-...",
-    "endpoint": "https://api.x.ai/v1/chat/completions",
-    "model": "grok-beta"
+  "gemini": {
+    "api_key": "AIza...",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    "model": "gemini-2.5-flash"
   },
-  "huggingface": {
-    "api_key": "hf_...",
-    "endpoint": "https://api-inference.huggingface.co/models/",
-    "model": "mistralai/Mistral-7B-Instruct-v0.2"
+  "groq": {
+    "api_key": "gsk_...",
+    "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+    "model": "openai/gpt-oss-120b"
   }
 }
 ```

@@ -28,6 +28,7 @@
  */
 
 #include "ulwai/ui/MainWindow.hpp"
+#include "ulwai/WebSearchRag.hpp"
 #include "ulwai/ui/UiStyles.hpp"
 #include "ulwai/ui/SettingsDialog.hpp"
 #include "ulwai/PollinationsClient.hpp"
@@ -41,7 +42,13 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QFileDialog>
+#include <QAbstractItemView>
 #include <QMessageBox>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStatusBar>
 #include <QTimer>
 #include <QKeyEvent>
@@ -54,7 +61,9 @@
 #include <filesystem>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <psapi.h>
 #elif defined(__linux__)
@@ -93,12 +102,22 @@ AiWorker::AiWorker(std::shared_ptr<IApiClient> client,
                    std::vector<ChatMessage> messages,
                    std::string systemPrompt,
                    bool streamOutput,
+                   bool webSearch,
+                   std::string webProvider,
+                   std::string webQuery,
+                   std::string manualContext,
+                   bool appendSources,
                    QObject* parent)
     : QThread(parent),
       client_(std::move(client)),
       messages_(std::move(messages)),
       systemPrompt_(std::move(systemPrompt)),
-      streamOutput_(streamOutput) {}
+      streamOutput_(streamOutput),
+      webSearch_(webSearch),
+      webProvider_(std::move(webProvider)),
+      webQuery_(std::move(webQuery)),
+      manualContext_(std::move(manualContext)),
+      appendSources_(appendSources) {}
 
 void AiWorker::cancel() {
     cancelled_ = true;
@@ -126,10 +145,56 @@ void AiWorker::run() {
     };
 
     try {
+        std::string effectiveSys = systemPrompt_;
+        std::string sourcesFooter;
+        if (!manualContext_.empty() && !cancelled_) {
+            emit statusChanged("Ranking pasted browser context (BM25)...");
+            auto manualRes = rag::runManualContextRag(webQuery_, manualContext_, {}, &cancelled_);
+            manualContext_.clear(); // Release buffer immediately
+            std::string().swap(manualContext_);
+            if (cancelled_) return;
+            if (manualRes.ok) {
+                if (!effectiveSys.empty()) effectiveSys += "\n\n";
+                effectiveSys += manualRes.contextPrompt;
+                if (appendSources_ && !manualRes.sourcesMarkdown.empty()) {
+                    sourcesFooter += manualRes.sourcesMarkdown;
+                }
+                emit statusChanged(QString("Using %1 context...").arg(QString::fromStdString(manualRes.provider)));
+            } else if (!manualRes.error.empty()) {
+                emit statusChanged(QString("Context skipped: %1").arg(QString::fromStdString(manualRes.error)));
+            }
+        } else if (webSearch_ && !webQuery_.empty() && !cancelled_) {
+            rag::WebSearchOptions opts;
+            opts.provider = rag::parseSearchProvider(webProvider_);
+            emit statusChanged(QString("Searching via %1...").arg(
+                QString::fromUtf8(rag::searchProviderLabel(opts.provider).data(),
+                                  static_cast<int>(rag::searchProviderLabel(opts.provider).size()))));
+            auto ragRes = rag::runWebSearchRag(webQuery_, opts, &cancelled_);
+            if (cancelled_) return;
+            if (ragRes.ok) {
+                if (!effectiveSys.empty()) effectiveSys += "\n\n";
+                effectiveSys += ragRes.contextPrompt;
+                if (appendSources_) {
+                    sourcesFooter = ragRes.sourcesMarkdown;
+                }
+                emit statusChanged(QString("Using %1 source(s) via %2...")
+                                       .arg(ragRes.citedSources.size())
+                                       .arg(QString::fromStdString(ragRes.provider)));
+            } else if (!ragRes.error.empty()) {
+                emit statusChanged(QString("Web search skipped: %1").arg(QString::fromStdString(ragRes.error)));
+            }
+        }
+
         std::string full = streamOutput_
-            ? client_->chat(messages_, systemPrompt_, onToken)
-            : client_->chat(messages_, systemPrompt_, nullptr);
+            ? client_->chat(messages_, effectiveSys, onToken)
+            : client_->chat(messages_, effectiveSys, nullptr);
         if (!cancelled_) {
+            if (!sourcesFooter.empty()) {
+                if (streamOutput_) {
+                    emit tokenReceived(QString::fromStdString(sourcesFooter));
+                }
+                full += sourcesFooter;
+            }
             emit finished(QString::fromStdString(full), "");
         }
     } catch (const std::exception& e) {
@@ -151,6 +216,116 @@ void UpdateCheckWorker::run() {
 }
 
 namespace {
+enum class UiIconKind {
+    Refresh,
+    Info,
+    Globe,
+    ExternalLink,
+    Clipboard,
+    Paperclip
+};
+
+QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), int px = 22) {
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color, std::max(1.7, px / 11.5), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    const qreal s = px;
+    switch (kind) {
+        case UiIconKind::Refresh: {
+            QRectF arc(s * 0.14, s * 0.14, s * 0.72, s * 0.72);
+            p.drawArc(arc, 40 * 16, 285 * 16);
+            QPolygonF head;
+            head << QPointF(s * 0.84, s * 0.17) << QPointF(s * 0.84, s * 0.39) << QPointF(s * 0.62, s * 0.35);
+            p.drawPolyline(head);
+            break;
+        }
+        case UiIconKind::Info: {
+            p.drawEllipse(QRectF(s * 0.12, s * 0.12, s * 0.76, s * 0.76));
+            p.drawLine(QPointF(s * 0.50, s * 0.45), QPointF(s * 0.50, s * 0.72));
+            p.setBrush(color);
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(s * 0.50, s * 0.30), s * 0.06, s * 0.06);
+            break;
+        }
+        case UiIconKind::Globe: {
+            p.drawEllipse(QRectF(s * 0.12, s * 0.12, s * 0.76, s * 0.76));
+            p.drawEllipse(QRectF(s * 0.32, s * 0.12, s * 0.36, s * 0.76));
+            p.drawLine(QPointF(s * 0.14, s * 0.50), QPointF(s * 0.86, s * 0.50));
+            break;
+        }
+        case UiIconKind::ExternalLink: {
+            QPolygonF box;
+            box << QPointF(s * 0.46, s * 0.20) << QPointF(s * 0.16, s * 0.20)
+                << QPointF(s * 0.16, s * 0.84) << QPointF(s * 0.80, s * 0.84)
+                << QPointF(s * 0.80, s * 0.54);
+            p.drawPolyline(box);
+            p.drawLine(QPointF(s * 0.44, s * 0.56), QPointF(s * 0.85, s * 0.15));
+            QPolygonF head;
+            head << QPointF(s * 0.60, s * 0.15) << QPointF(s * 0.85, s * 0.15) << QPointF(s * 0.85, s * 0.40);
+            p.drawPolyline(head);
+            break;
+        }
+        case UiIconKind::Clipboard: {
+            p.drawRoundedRect(QRectF(s * 0.20, s * 0.22, s * 0.60, s * 0.66), 2.2, 2.2);
+            p.drawRoundedRect(QRectF(s * 0.34, s * 0.11, s * 0.32, s * 0.17), 1.6, 1.6);
+            p.drawLine(QPointF(s * 0.33, s * 0.50), QPointF(s * 0.67, s * 0.50));
+            p.drawLine(QPointF(s * 0.33, s * 0.67), QPointF(s * 0.60, s * 0.67));
+            break;
+        }
+        case UiIconKind::Paperclip: {
+            QPainterPath path;
+            path.moveTo(s * 0.70, s * 0.39);
+            path.lineTo(s * 0.39, s * 0.71);
+            path.quadTo(s * 0.25, s * 0.85, s * 0.17, s * 0.73);
+            path.quadTo(s * 0.10, s * 0.61, s * 0.24, s * 0.47);
+            path.lineTo(s * 0.57, s * 0.15);
+            path.quadTo(s * 0.70, s * 0.03, s * 0.82, s * 0.15);
+            path.quadTo(s * 0.93, s * 0.27, s * 0.79, s * 0.41);
+            path.lineTo(s * 0.46, s * 0.73);
+            p.drawPath(path);
+            break;
+        }
+    }
+    return QIcon(pm);
+}
+
+void applyComboArrowPalette(QComboBox* combo) {
+    if (!combo) return;
+    QPalette pal = combo->palette();
+    pal.setColor(QPalette::Active, QPalette::ButtonText, QColor("#d4d4d8"));
+    pal.setColor(QPalette::Inactive, QPalette::ButtonText, QColor("#d4d4d8"));
+    pal.setColor(QPalette::Disabled, QPalette::ButtonText, QColor("#6b7280"));
+    combo->setPalette(pal);
+}
+
+void fitComboBoxWidth(QComboBox* combo, int fontPx, int minPx, int maxPx) {
+    if (!combo) return;
+    applyComboArrowPalette(combo);
+    QFont f = combo->font();
+    f.setPixelSize(fontPx);
+    const QFontMetrics fm(f);
+    int widest = 0;
+    for (int i = 0; i < combo->count(); ++i) {
+        widest = std::max(widest, fm.horizontalAdvance(combo->itemText(i)));
+    }
+    if (combo->isEditable()) {
+        widest = std::max(widest, fm.horizontalAdvance(combo->currentText()));
+    }
+    const int extra = scalePx(76, fontPx);
+    const int clampedMin = std::min(minPx, maxPx);
+    const int target = std::clamp(widest + extra, clampedMin, maxPx);
+    combo->setFixedWidth(target);
+    if (auto* v = combo->view()) {
+        v->setMinimumWidth(std::max(target, widest + scalePx(52, fontPx)));
+    }
+    combo->updateGeometry();
+}
+
 std::filesystem::path resolveResourcePath(const std::string& relativePath) {
     if (std::filesystem::exists(relativePath)) {
         return relativePath;
@@ -263,27 +438,64 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     setStyleSheet(QString::fromStdString(getDarkAppStylesheet(clamped)));
 
     if (topBarLogo_ && !topBarLogoSource_.isNull()) {
-        topBarLogo_->setPixmap(topBarLogoSource_.scaledToHeight(scalePx(40, clamped), Qt::SmoothTransformation));
+        const int logoH = std::clamp(scalePx(40, clamped), 28, 46);
+        topBarLogo_->setPixmap(topBarLogoSource_.scaledToHeight(logoH, Qt::SmoothTransformation));
+        topBarLogo_->updateGeometry();
     }
     if (topBarLayout_) {
-        const int mH = scalePx(12, clamped);
-        const int mV = scalePx(4, clamped);
+        const int mH = std::min(scalePx(12, clamped), 16);
+        const int mV = std::min(scalePx(4, clamped), 8);
         topBarLayout_->setContentsMargins(mH, mV, mH, mV);
     }
+    if (engineSelector_) {
+        fitComboBoxWidth(engineSelector_, clamped, 175, 295);
+    }
     if (modelSelector_) {
-        modelSelector_->setMinimumWidth(scalePx(160, clamped));
+        fitComboBoxWidth(modelSelector_, clamped, 200, 420);
+        modelSelector_->setToolTip(modelSelector_->currentText());
+    }
+    if (webSourceCombo_) {
+        fitComboBoxWidth(webSourceCombo_, clamped, 165, 260);
+        webSourceCombo_->setToolTip("Web Search source: " + webSourceCombo_->currentText() +
+                                    " — Auto uses TAVILY_API_KEY / SEARXNG_URL if set, otherwise runs DuckDuckGo + Wikipedia + Stack Overflow in parallel.");
     }
     if (searchInput_) {
-        searchInput_->setMinimumWidth(scalePx(140, clamped));
-        searchInput_->setMaximumWidth(scalePx(220, clamped));
+        searchInput_->setMinimumWidth(80);
+        searchInput_->setMaximumWidth(std::min(scalePx(200, clamped), 220));
+        searchInput_->updateGeometry();
     }
-    const int iconBtnSz = scalePx(28, clamped);
+    const int iconBtnSz = std::clamp(scalePx(34, clamped), 30, 44);
+    const QSize iconGlyphSz(std::clamp(scalePx(20, clamped), 18, 26),
+                            std::clamp(scalePx(20, clamped), 18, 26));
     if (searchBtn_) searchBtn_->setFixedSize(iconBtnSz, iconBtnSz);
     if (searchCaseBtn_) searchCaseBtn_->setFixedSize(iconBtnSz, iconBtnSz);
     if (searchWholeWordBtn_) searchWholeWordBtn_->setFixedSize(iconBtnSz, iconBtnSz);
     if (searchRegexBtn_) searchRegexBtn_->setFixedSize(iconBtnSz, iconBtnSz);
-    if (removeAttachmentBtn_) removeAttachmentBtn_->setFixedWidth(scalePx(26, clamped));
-    const int actionBtnH = scalePx(36, clamped);
+    if (refreshLayoutBtn_) {
+        refreshLayoutBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        refreshLayoutBtn_->setIconSize(iconGlyphSz);
+    }
+    if (aboutBtn_) {
+        aboutBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        aboutBtn_->setIconSize(iconGlyphSz);
+    }
+    if (browserBtn_) {
+        browserBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        browserBtn_->setIconSize(iconGlyphSz);
+    }
+    if (pasteCtxBtn_) {
+        pasteCtxBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        pasteCtxBtn_->setIconSize(iconGlyphSz);
+    }
+    if (attachBtn_) {
+        attachBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        attachBtn_->setIconSize(iconGlyphSz);
+    }
+    if (webSearchCheckBox_) {
+        webSearchCheckBox_->setIconSize(iconGlyphSz);
+    }
+    if (removeAttachmentBtn_) removeAttachmentBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+    const int actionBtnH = std::clamp(scalePx(36, clamped), 30, 48);
     if (sendBtn_) sendBtn_->setFixedHeight(actionBtnH);
     if (stopBtn_) stopBtn_->setFixedHeight(actionBtnH);
 
@@ -292,13 +504,19 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     }
     if (chatView_) {
         chatView_->setFontSize(clamped);
+        chatView_->updateGeometry();
     }
     if (promptInput_) {
-        promptInput_->setFixedHeight(scalePx(70, clamped));
+        promptInput_->setFixedHeight(std::clamp(scalePx(70, clamped), 56, 120));
         QFont inputFont = promptInput_->font();
         inputFont.setPixelSize(scalePx(14, clamped));
         promptInput_->setFont(inputFont);
+        promptInput_->updateGeometry();
     }
+
+    refreshUiLayout();
+    // Re-run once after Qt finishes polishing the newly applied stylesheet
+    QTimer::singleShot(0, this, &MainWindow::refreshUiLayout);
 
     if (zoomSaveTimer_) {
         zoomSaveTimer_->start(500);
@@ -306,6 +524,36 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
     statusBar()->showMessage(QString("Zoom: %1px (%2%) — Ctrl+Scroll or Ctrl++/Ctrl- to adjust")
                                  .arg(clamped)
                                  .arg(std::lround(clamped * 100.0 / 13.0)), 1500);
+}
+
+void MainWindow::refreshUiLayout() {
+    if (auto* cw = centralWidget()) {
+        const auto layouts = cw->findChildren<QLayout*>();
+        for (auto* l : layouts) {
+            l->invalidate();
+            l->activate();
+        }
+        const auto splitters = cw->findChildren<QSplitter*>();
+        for (auto* s : splitters) {
+            s->refresh();
+            s->updateGeometry();
+        }
+        if (auto* rootL = cw->layout()) {
+            rootL->invalidate();
+            rootL->activate();
+        }
+        cw->updateGeometry();
+        cw->update();
+    }
+    if (auto* winL = layout()) {
+        winL->invalidate();
+        winL->activate();
+    }
+    if (auto* sb = statusBar()) {
+        sb->updateGeometry();
+        sb->update();
+    }
+    update();
 }
 
 void MainWindow::setupUi() {
@@ -352,13 +600,14 @@ void MainWindow::setupUi() {
     topBarLayout_->addWidget(new QLabel("Engine:", topBar_));
     engineSelector_ = new QComboBox(topBar_);
     engineSelector_->setAccessibleName("AI Engine Selector");
+    engineSelector_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     engineSelector_->addItem("Pollinations (Free AI)", "pollinations");
     engineSelector_->addItem("DuckDuckGo (Facts)", "duckduckgo");
     engineSelector_->addItem("Ollama (Local)", "ollama");
     engineSelector_->addItem("OpenAI (Cloud)", "openai");
     engineSelector_->addItem("OpenRouter", "openrouter");
-    engineSelector_->addItem("xAI Grok", "grok");
-    engineSelector_->addItem("Hugging Face", "huggingface");
+    engineSelector_->addItem("Google Gemini (AI Studio)", "gemini");
+    engineSelector_->addItem("Groq (Fast Free Tier)", "groq");
 
     int idx = engineSelector_->findData(QString::fromStdString(config_.default_engine));
     if (idx >= 0) engineSelector_->setCurrentIndex(idx);
@@ -369,13 +618,16 @@ void MainWindow::setupUi() {
     topBarLayout_->addWidget(new QLabel("Model:", topBar_));
     modelSelector_ = new QComboBox(topBar_);
     modelSelector_->setAccessibleName("AI Model Selector");
-    modelSelector_->setMinimumWidth(160);
+    modelSelector_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(modelSelector_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onModelChanged);
     connect(modelSelector_, &QComboBox::editTextChanged, this, [this](const QString& text) {
         if (!modelSelector_->isEditable() || text.trimmed().isEmpty()) return;
         const std::string modelName = text.trimmed().toStdString();
         if (config_.default_engine == "openai") config_.openai.model = modelName;
         else if (config_.default_engine == "ollama") config_.ollama.model = modelName;
+        else if (config_.default_engine == "openrouter") config_.openrouter.model = modelName;
+        else if (config_.default_engine == "gemini") config_.gemini.model = modelName;
+        else if (config_.default_engine == "groq") config_.groq.model = modelName;
         if (zoomSaveTimer_) zoomSaveTimer_->start(500);
     });
     topBarLayout_->addWidget(modelSelector_);
@@ -400,7 +652,7 @@ void MainWindow::setupUi() {
 
     searchBtn_ = new QPushButton("🔍", searchContainer);
     searchBtn_->setObjectName("searchBtn");
-    searchBtn_->setFixedSize(28, 28);
+    searchBtn_->setFixedSize(34, 34);
     searchBtn_->setToolTip("Search chat titles (Enter)");
     connect(searchBtn_, &QPushButton::clicked, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchBtn_);
@@ -408,7 +660,7 @@ void MainWindow::setupUi() {
     searchCaseBtn_ = new QPushButton("Aa", searchContainer);
     searchCaseBtn_->setObjectName("searchCaseBtn");
     searchCaseBtn_->setCheckable(true);
-    searchCaseBtn_->setFixedSize(28, 28);
+    searchCaseBtn_->setFixedSize(34, 34);
     searchCaseBtn_->setToolTip("Match Case (Case Sensitive)");
     connect(searchCaseBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchCaseBtn_);
@@ -416,7 +668,7 @@ void MainWindow::setupUi() {
     searchWholeWordBtn_ = new QPushButton("W", searchContainer);
     searchWholeWordBtn_->setObjectName("searchWholeWordBtn");
     searchWholeWordBtn_->setCheckable(true);
-    searchWholeWordBtn_->setFixedSize(28, 28);
+    searchWholeWordBtn_->setFixedSize(34, 34);
     searchWholeWordBtn_->setToolTip("Match Whole Word");
     connect(searchWholeWordBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchWholeWordBtn_);
@@ -424,7 +676,7 @@ void MainWindow::setupUi() {
     searchRegexBtn_ = new QPushButton(".*", searchContainer);
     searchRegexBtn_->setObjectName("searchRegexBtn");
     searchRegexBtn_->setCheckable(true);
-    searchRegexBtn_->setFixedSize(28, 28);
+    searchRegexBtn_->setFixedSize(34, 34);
     searchRegexBtn_->setToolTip("Use Regular Expression");
     connect(searchRegexBtn_, &QPushButton::toggled, this, &MainWindow::onSearchTriggered);
     searchLayout->addWidget(searchRegexBtn_);
@@ -435,18 +687,42 @@ void MainWindow::setupUi() {
     engineSelector_->blockSignals(true);
     onEngineChanged(engineSelector_->currentIndex());
     engineSelector_->blockSignals(false);
+    fitComboBoxWidth(engineSelector_, config_.font_size, 175, 295);
+    fitComboBoxWidth(modelSelector_, config_.font_size, 200, 420);
 
     topBarLayout_->addStretch();
 
-    memoryLabel_ = new QLabel("RAM USED: -- MB", topBar_);
+    memoryLabel_ = new QLabel("RAM: -- MB", topBar_);
     memoryLabel_->setObjectName("memoryBadge");
     memoryLabel_->setProperty("level", "ok");
+    memoryLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     topBarLayout_->addWidget(memoryLabel_);
 
-    topBarLayout_->addSpacing(8);
+    topBarLayout_->addSpacing(6);
 
-    aboutBtn_ = new QPushButton("About", topBar_);
+    refreshLayoutBtn_ = new QPushButton(topBar_);
+    refreshLayoutBtn_->setIcon(makeVectorIcon(UiIconKind::Refresh, QColor("#d4d4d8"), 24));
+    refreshLayoutBtn_->setIconSize(QSize(20, 20));
+    refreshLayoutBtn_->setObjectName("compactIconBtn");
+    refreshLayoutBtn_->setAccessibleName("Refresh Layout");
+    refreshLayoutBtn_->setFixedSize(34, 34);
+    refreshLayoutBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    refreshLayoutBtn_->setToolTip("Refresh UI layout (fixes spacing after large zoom changes)");
+    connect(refreshLayoutBtn_, &QPushButton::clicked, this, [this]() {
+        refreshUiLayout();
+        statusBar()->showMessage("Layout refreshed.", 1500);
+    });
+    topBarLayout_->addWidget(refreshLayoutBtn_);
+
+    topBarLayout_->addSpacing(4);
+
+    aboutBtn_ = new QPushButton(topBar_);
+    aboutBtn_->setIcon(makeVectorIcon(UiIconKind::Info, QColor("#e4e4e7"), 24));
+    aboutBtn_->setIconSize(QSize(20, 20));
     aboutBtn_->setObjectName("aboutTopBtn");
+    aboutBtn_->setAccessibleName("About");
+    aboutBtn_->setFixedSize(34, 34);
+    aboutBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     aboutBtn_->setToolTip("About ULWAI AI Assistant & EG1");
     connect(aboutBtn_, &QPushButton::clicked, this, &MainWindow::onAboutRequested);
     topBarLayout_->addWidget(aboutBtn_);
@@ -531,23 +807,96 @@ void MainWindow::setupUi() {
     inputLayout->setContentsMargins(16, 8, 16, 12);
     inputLayout->setSpacing(8);
 
-    // Control row: Modes + Attach File
+    // Control row: Modes + Web Search + Manual Browser / Context / Attach (compact icons + tooltips)
     auto* controlRow = new QHBoxLayout();
+    controlRow->setSpacing(6);
     modeChatRadio_ = new QRadioButton("Chat", inputContainer);
-    modeCodeRadio_ = new QRadioButton("Code Mode (-c)", inputContainer);
-    modeShellRadio_ = new QRadioButton("Shell Mode (-s)", inputContainer);
+    modeChatRadio_->setToolTip("Standard chat mode");
+    modeCodeRadio_ = new QRadioButton("Code", inputContainer);
+    modeCodeRadio_->setToolTip("Code mode (-c): output code only");
+    modeShellRadio_ = new QRadioButton("Shell", inputContainer);
+    modeShellRadio_->setToolTip("Shell mode (-s): generate & confirm shell command");
     modeChatRadio_->setChecked(true);
 
     controlRow->addWidget(modeChatRadio_);
     controlRow->addWidget(modeCodeRadio_);
     controlRow->addWidget(modeShellRadio_);
 
-    controlRow->addSpacing(15);
+    controlRow->addSpacing(8);
 
-    auto* attachBtn = new QPushButton("📎 Attach File", inputContainer);
-    attachBtn->setObjectName("iconBtn");
-    connect(attachBtn, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
-    controlRow->addWidget(attachBtn);
+    webSearchCheckBox_ = new QCheckBox(inputContainer);
+    const QIcon globeOff = makeVectorIcon(UiIconKind::Globe, QColor("#d4d4d8"), 24);
+    const QIcon globeOn = makeVectorIcon(UiIconKind::Globe, QColor("#10a37f"), 24);
+    webSearchCheckBox_->setIcon(globeOff);
+    webSearchCheckBox_->setIconSize(QSize(20, 20));
+    webSearchCheckBox_->setAccessibleName("Web Search");
+    webSearchCheckBox_->setToolTip("Enable Web Search RAG (fetch live JSON results, rank with BM25, cite [1], [2])");
+    connect(webSearchCheckBox_, &QCheckBox::toggled, this, [this, globeOff, globeOn](bool checked) {
+        if (webSearchCheckBox_) {
+            webSearchCheckBox_->setIcon(checked ? globeOn : globeOff);
+        }
+    });
+    controlRow->addWidget(webSearchCheckBox_);
+
+    webSourceCombo_ = new QComboBox(inputContainer);
+    webSourceCombo_->setAccessibleName("Web Search Source");
+    webSourceCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    webSourceCombo_->addItem("Auto (All Free)", "auto");
+    webSourceCombo_->addItem("DuckDuckGo (Instant)", "duckduckgo");
+    webSourceCombo_->addItem("Wikipedia", "wikipedia");
+    webSourceCombo_->addItem("Stack Overflow", "stackoverflow");
+    webSourceCombo_->addItem("Tavily (Web)", "tavily");
+    webSourceCombo_->addItem("SearXNG (Local)", "searxng");
+    webSourceCombo_->setToolTip(
+        "Auto uses TAVILY_API_KEY / SEARXNG_URL if set, otherwise runs DuckDuckGo + Wikipedia + Stack Overflow in parallel.");
+    const int srcIdx = webSourceCombo_->findData(QString::fromStdString(config_.web_search_provider));
+    webSourceCombo_->setCurrentIndex(srcIdx >= 0 ? srcIdx : 0);
+    fitComboBoxWidth(webSourceCombo_, config_.font_size, 165, 260);
+    connect(webSourceCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (!webSourceCombo_) return;
+        config_.web_search_provider = webSourceCombo_->currentData().toString().toStdString();
+        (void)config_.save();
+        webSourceCombo_->setToolTip("Web Search source: " + webSourceCombo_->currentText());
+        if (webSearchCheckBox_ && !webSearchCheckBox_->isChecked()) {
+            statusBar()->showMessage(
+                "Web search source set to " + webSourceCombo_->currentText() + " (check 🌐 to enable)",
+                3500);
+        }
+    });
+    controlRow->addWidget(webSourceCombo_);
+
+    browserBtn_ = new QPushButton(inputContainer);
+    browserBtn_->setIcon(makeVectorIcon(UiIconKind::ExternalLink, QColor("#d4d4d8"), 24));
+    browserBtn_->setIconSize(QSize(20, 20));
+    browserBtn_->setObjectName("compactIconBtn");
+    browserBtn_->setFixedSize(34, 34);
+    browserBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    browserBtn_->setAccessibleName("Open in Browser");
+    browserBtn_->setToolTip("Open prompt in default browser (0 MB extra RAM)");
+    connect(browserBtn_, &QPushButton::clicked, this, &MainWindow::onOpenInBrowserClicked);
+    controlRow->addWidget(browserBtn_);
+
+    pasteCtxBtn_ = new QPushButton(inputContainer);
+    pasteCtxBtn_->setIcon(makeVectorIcon(UiIconKind::Clipboard, QColor("#d4d4d8"), 24));
+    pasteCtxBtn_->setIconSize(QSize(20, 20));
+    pasteCtxBtn_->setObjectName("compactIconBtn");
+    pasteCtxBtn_->setFixedSize(34, 34);
+    pasteCtxBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    pasteCtxBtn_->setAccessibleName("Paste Context");
+    pasteCtxBtn_->setToolTip("Paste copied search text or URL from clipboard for BM25 RAG");
+    connect(pasteCtxBtn_, &QPushButton::clicked, this, &MainWindow::onPasteContextClicked);
+    controlRow->addWidget(pasteCtxBtn_);
+
+    attachBtn_ = new QPushButton(inputContainer);
+    attachBtn_->setIcon(makeVectorIcon(UiIconKind::Paperclip, QColor("#d4d4d8"), 24));
+    attachBtn_->setIconSize(QSize(20, 20));
+    attachBtn_->setObjectName("compactIconBtn");
+    attachBtn_->setFixedSize(34, 34);
+    attachBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    attachBtn_->setAccessibleName("Attach File");
+    attachBtn_->setToolTip("Attach file content as context");
+    connect(attachBtn_, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
+    controlRow->addWidget(attachBtn_);
 
     attachmentLabel_ = new QLabel("", inputContainer);
     attachmentLabel_->setObjectName("attachmentLabel");
@@ -617,20 +966,24 @@ void MainWindow::onSendClicked() {
     if (isGenerating_) return;
 
     QString promptText = promptInput_->toPlainText().trimmed();
-    if (promptText.isEmpty() && attachedFileContent_.empty()) return;
+    if (promptText.isEmpty() && attachedFileContent_.empty() && attachedManualContext_.empty()) return;
 
     std::string fullPrompt = promptText.toStdString();
-    if (!attachedFileContent_.empty()) {
+    QString rawQuery = promptText;
+    const bool hadFile = !attachedFileContent_.empty();
+    if (hadFile) {
         std::string fname = std::filesystem::path(attachedFilePath_).filename().string();
         fullPrompt = "[File: " + fname + "]\n" + attachedFileContent_ + "\n\nQuery: " + fullPrompt;
-        onRemoveAttachmentClicked();
     }
 
     promptInput_->clear();
-    submitPromptInternal(QString::fromStdString(fullPrompt), getSelectedMode());
+    submitPromptInternal(QString::fromStdString(fullPrompt), getSelectedMode(), rawQuery);
+    if (hadFile || !attachedManualContext_.empty()) {
+        onRemoveAttachmentClicked();
+    }
 }
 
-void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode mode) {
+void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode mode, const QString& webQueryOverride) {
     if (isGenerating_) return;
 
     std::string fullPrompt = promptText.toStdString();
@@ -668,7 +1021,22 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
     chatView_->startStreamingMessage();
 
     auto messages = conversation_.getContextMessages();
-    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, config_.stream_output, this);
+    const bool useWeb = webSearchCheckBox_ && webSearchCheckBox_->isChecked();
+    const std::string webProvider = webSourceCombo_
+        ? webSourceCombo_->currentData().toString().toStdString()
+        : config_.web_search_provider;
+    const bool appendSources = (mode != AssistantMode::Shell);
+    std::string webQuery = webQueryOverride.trimmed().isEmpty() ? fullPrompt : webQueryOverride.trimmed().toStdString();
+    std::string manualCtx = std::move(attachedManualContext_);
+    attachedManualContext_.clear();
+    std::string().swap(attachedManualContext_);
+    currentWorker_ = new AiWorker(std::move(client), std::move(messages), sys, config_.stream_output,
+                                  useWeb, webProvider,
+                                  (useWeb || !manualCtx.empty()) ? std::move(webQuery) : std::string(),
+                                  std::move(manualCtx), appendSources, this);
+    connect(currentWorker_, &AiWorker::statusChanged, this, [this](const QString& status) {
+        if (sender() == currentWorker_) statusBar()->showMessage(status, 5000);
+    });
     connect(currentWorker_, &AiWorker::tokenReceived, this, &MainWindow::onTokenReceived);
     connect(currentWorker_, &AiWorker::finished, this, &MainWindow::onWorkerFinished);
     connect(currentWorker_, &QThread::finished, currentWorker_, &QObject::deleteLater);
@@ -738,8 +1106,19 @@ void MainWindow::onAttachFileClicked() {
     QString path = QFileDialog::getOpenFileName(this, "Attach File as Context", "", "All Files (*.*)");
     if (path.isEmpty()) return;
 
+    bool readOk = false;
+    std::string content = utils::readFileContents(path.toStdString(), utils::kDefaultMaxFileReadBytes, &readOk);
+    if (!readOk) {
+        QMessageBox::warning(this, "Attach File Failed",
+                             "Could not read the selected file (unreadable or exceeds 16 MB limit).");
+        return;
+    }
+
+    attachedManualContext_.clear();
+    std::string().swap(attachedManualContext_);
+
     attachedFilePath_ = path.toStdString();
-    attachedFileContent_ = utils::readFileContents(path.toStdString());
+    attachedFileContent_ = std::move(content);
 
     QString fname = QFileInfo(path).fileName();
     attachmentLabel_->setText(QString("📄 %1 (%2 KB)").arg(fname).arg(attachedFileContent_.size() / 1024 + 1));
@@ -750,9 +1129,65 @@ void MainWindow::onAttachFileClicked() {
 void MainWindow::onRemoveAttachmentClicked() {
     attachedFilePath_.clear();
     attachedFileContent_.clear();
+    std::string().swap(attachedFileContent_);
+    attachedManualContext_.clear();
+    std::string().swap(attachedManualContext_);
     attachmentLabel_->clear();
     attachmentLabel_->setVisible(false);
     removeAttachmentBtn_->setVisible(false);
+}
+
+void MainWindow::onOpenInBrowserClicked() {
+    const QString query = promptInput_ ? promptInput_->toPlainText().trimmed() : QString();
+    if (query.isEmpty()) {
+        statusBar()->showMessage("Type a prompt first, then click ↗ Browser to search in your browser.", 3500);
+        return;
+    }
+    const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(query));
+    const QUrl searchUrl("https://duckduckgo.com/?q=" + encoded);
+    if (QDesktopServices::openUrl(searchUrl)) {
+        statusBar()->showMessage("Opened search in browser. Copy text or a URL, then click 📋 Context.", 5000);
+    } else {
+        statusBar()->showMessage("Failed to launch default browser.", 4000);
+    }
+}
+
+void MainWindow::onPasteContextClicked() {
+    const QClipboard* clipboard = QApplication::clipboard();
+    if (!clipboard) return;
+    QString text = clipboard->text().trimmed();
+    if (text.isEmpty()) {
+        statusBar()->showMessage("Clipboard is empty. Copy search text or a URL from your browser first.", 3500);
+        return;
+    }
+
+    constexpr size_t kMaxManualBytes = 256ULL * 1024ULL;
+    std::string utf8 = text.toStdString();
+    bool truncated = false;
+    if (utf8.size() > kMaxManualBytes) {
+        utf8.resize(kMaxManualBytes);
+        truncated = true;
+    }
+
+    attachedFilePath_.clear();
+    attachedFileContent_.clear();
+    std::string().swap(attachedFileContent_);
+    attachedManualContext_ = std::move(utf8);
+
+    if (rag::isSingleHttpUrl(attachedManualContext_)) {
+        const QUrl parsed(QString::fromStdString(attachedManualContext_));
+        const QString host = parsed.host().isEmpty() ? QString("URL") : parsed.host();
+        attachmentLabel_->setText(QString("🔗 %1").arg(host));
+        statusBar()->showMessage("URL attached for BM25 RAG. Ask your follow-up and press Send.", 4000);
+    } else {
+        const size_t kb = attachedManualContext_.size() / 1024 + 1;
+        attachmentLabel_->setText(QString("📋 Context (%1 KB%2)").arg(kb).arg(truncated ? "+" : ""));
+        statusBar()->showMessage(
+            truncated ? "Clipboard context attached (capped at 256 KB)." : "Clipboard context attached for BM25 RAG.",
+            4000);
+    }
+    attachmentLabel_->setVisible(true);
+    removeAttachmentBtn_->setVisible(true);
 }
 
 void MainWindow::onEngineChanged(int /*index*/) {
@@ -769,20 +1204,29 @@ void MainWindow::onEngineChanged(int /*index*/) {
         int curIdx = modelSelector_->findData(QString::fromStdString(config_.pollinations.model));
         if (curIdx >= 0) modelSelector_->setCurrentIndex(curIdx);
         modelSelector_->setEnabled(true);
-    } else if (config_.default_engine == "openai") {
+    } else if (config_.default_engine == "openai" ||
+               config_.default_engine == "ollama" ||
+               config_.default_engine == "openrouter" ||
+               config_.default_engine == "gemini" ||
+               config_.default_engine == "groq") {
+        const std::string curModel = config_.resolveModel(config_.default_engine);
         modelSelector_->setEditable(true);
-        modelSelector_->addItem(QString::fromStdString(config_.openai.model), QString::fromStdString(config_.openai.model));
-        modelSelector_->setEnabled(true);
-    } else if (config_.default_engine == "ollama") {
-        modelSelector_->setEditable(true);
-        modelSelector_->addItem(QString::fromStdString(config_.ollama.model), QString::fromStdString(config_.ollama.model));
+        modelSelector_->addItem(QString::fromStdString(curModel), QString::fromStdString(curModel));
+        modelSelector_->setCurrentText(QString::fromStdString(curModel));
         modelSelector_->setEnabled(true);
     } else {
         modelSelector_->setEditable(false);
-        modelSelector_->addItem(QString::fromStdString(config_.resolveModel(config_.default_engine)), QString::fromStdString(config_.resolveModel(config_.default_engine)));
+        modelSelector_->addItem(QString::fromStdString(config_.resolveModel(config_.default_engine)),
+                                QString::fromStdString(config_.resolveModel(config_.default_engine)));
         modelSelector_->setEnabled(false);
     }
+    fitComboBoxWidth(modelSelector_, config_.font_size, 200, 420);
+    modelSelector_->setToolTip(modelSelector_->currentText());
     modelSelector_->blockSignals(false);
+    if (topBarLayout_) {
+        topBarLayout_->invalidate();
+        topBarLayout_->activate();
+    }
 
     if (sender() == engineSelector_) {
         (void)config_.save();
@@ -804,6 +1248,18 @@ void MainWindow::onModelChanged(int /*index*/) {
         config_.ollama.model = modelSelector_->currentText().trimmed().toStdString();
         (void)config_.save();
         statusBar()->showMessage("Ollama model set to: " + QString::fromStdString(config_.ollama.model), 3000);
+    } else if (config_.default_engine == "openrouter") {
+        config_.openrouter.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("OpenRouter model set to: " + QString::fromStdString(config_.openrouter.model), 3000);
+    } else if (config_.default_engine == "gemini") {
+        config_.gemini.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("Gemini model set to: " + QString::fromStdString(config_.gemini.model), 3000);
+    } else if (config_.default_engine == "groq") {
+        config_.groq.model = modelSelector_->currentText().trimmed().toStdString();
+        (void)config_.save();
+        statusBar()->showMessage("Groq model set to: " + QString::fromStdString(config_.groq.model), 3000);
     }
 }
 
@@ -1362,7 +1818,7 @@ void MainWindow::updateMemoryUsageLabel() {
 #endif
 
     if (memMb > 0) {
-        memoryLabel_->setText(QString("RAM USED: %1 MB").arg(memMb));
+        memoryLabel_->setText(QString("RAM: %1 MB").arg(memMb));
         const char* newLevel = (memMb >= 100) ? "crit" : ((memMb >= 80) ? "warn" : "ok");
         if (memoryLabel_->property("level").toString() != QLatin1String(newLevel)) {
             memoryLabel_->setProperty("level", newLevel);

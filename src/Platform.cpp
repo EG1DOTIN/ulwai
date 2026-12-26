@@ -39,7 +39,9 @@
 #include <system_error>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -137,18 +139,33 @@ int executeCommand(const std::string& command, std::string& output) {
     return status;
 }
 
+#if defined(_WIN32)
+namespace {
+std::wstring utf8ToWide(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    const int wideLen = MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (wideLen <= 0) return {};
+    std::wstring wide(static_cast<size_t>(wideLen), L'\0');
+    MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), wideLen);
+    return wide;
+}
+} // namespace
+#endif
+
 void copyToClipboard(const std::string& text) {
 #if defined(_WIN32)
     if (!OpenClipboard(nullptr)) return;
     EmptyClipboard();
-    int wideLen = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (wideLen > 0) {
-        HGLOBAL hGlob = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wideLen + 1) * sizeof(wchar_t));
+    const std::wstring wide = utf8ToWide(text);
+    if (!wide.empty()) {
+        HGLOBAL hGlob = GlobalAlloc(GMEM_MOVEABLE, (wide.size() + 1) * sizeof(wchar_t));
         if (hGlob) {
             auto* pGlob = static_cast<wchar_t*>(GlobalLock(hGlob));
             if (pGlob) {
-                MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), pGlob, wideLen);
-                pGlob[wideLen] = L'\0';
+                std::memcpy(pGlob, wide.data(), wide.size() * sizeof(wchar_t));
+                pGlob[wide.size()] = L'\0';
                 GlobalUnlock(hGlob);
                 if (!SetClipboardData(CF_UNICODETEXT, hGlob)) {
                     GlobalFree(hGlob);
@@ -257,7 +274,7 @@ bool spawnAndWait(std::vector<std::string> args) {
 bool openCommandInTerminal(const std::string& command) {
 #if defined(_WIN32)
     std::string wrapped = "/k " + command;
-    std::wstring wargs(wrapped.begin(), wrapped.end());
+    std::wstring wargs = utf8ToWide(wrapped);
     auto res = reinterpret_cast<intptr_t>(
         ShellExecuteW(nullptr, L"open", L"cmd.exe", wargs.c_str(), nullptr, SW_SHOWNORMAL));
     return res > 32;

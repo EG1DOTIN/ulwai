@@ -7,7 +7,7 @@
  *   Serves as the foundation for querying:
  *     - Official OpenAI endpoints (`gpt-4o-mini`, `gpt-4o`, `gpt-3.5-turbo`).
  *     - Local OpenAI-compatible servers (LM Studio, vLLM, llama.cpp `server`, LocalAI, Ollama `/v1`).
- *     - Cloud OpenAI-compatible providers (Groq, DeepSeek, Together.ai, Mistral, xAI Grok).
+ *     - Cloud OpenAI-compatible providers (Groq, DeepSeek, Together.ai, Mistral, GitHub Models).
  *     - Subclasses: `PollinationsClient` and `OpenRouterClient`.
  *
  * STREAMING & SSE ENGINE:

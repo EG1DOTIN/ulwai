@@ -9,7 +9,7 @@
  *
  * TAB STRUCTURE & FEATURES:
  *   1. "Providers & Models" Tab:
- *      - Engine selector (Pollinations, DuckDuckGo, Ollama, OpenAI, OpenRouter, Grok, Hugging Face).
+ *      - Engine selector (Pollinations, DuckDuckGo, Ollama, OpenAI-Compatible, OpenRouter, Google Gemini, Groq).
  *      - Per-engine credential inputs with password masking for API keys.
  *      - Endpoint and model configuration fields.
  *   2. "Generation Parameters" Tab:
@@ -81,13 +81,14 @@ void SettingsDialog::setupUi() {
     auto* engineRow = new QHBoxLayout();
     engineRow->addWidget(new QLabel("Default AI Engine:", providerTab));
     engineCombo_ = new QComboBox(providerTab);
+    engineCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     engineCombo_->addItem("Pollinations (Free AI / No Key)", "pollinations");
     engineCombo_->addItem("DuckDuckGo (Search / Facts)", "duckduckgo");
     engineCombo_->addItem("Ollama (Local Offline)", "ollama");
     engineCombo_->addItem("OpenAI (or Compatible)", "openai");
     engineCombo_->addItem("OpenRouter", "openrouter");
-    engineCombo_->addItem("xAI Grok", "grok");
-    engineCombo_->addItem("Hugging Face", "huggingface");
+    engineCombo_->addItem("Google Gemini (AI Studio)", "gemini");
+    engineCombo_->addItem("Groq (Fast Free Tier)", "groq");
     engineRow->addWidget(engineCombo_);
     providerLayout->addLayout(engineRow);
 
@@ -97,6 +98,7 @@ void SettingsDialog::setupUi() {
     pollForm->setContentsMargins(16, 20, 16, 16);
     pollForm->setSpacing(12);
     pollinationsModel_ = new QComboBox(pollGroup);
+    pollinationsModel_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     for (const auto& [id, label] : PollinationsClient::getAvailableModels()) {
         pollinationsModel_->addItem(QString::fromStdString(label), QString::fromStdString(id));
     }
@@ -136,8 +138,8 @@ void SettingsDialog::setupUi() {
     ollamaForm->addRow("Model Name:", ollamaModel_);
     providerLayout->addWidget(ollamaGroup);
 
-    // OpenRouter & Others
-    auto* otherGroup = new QGroupBox("OpenRouter / Grok / Hugging Face", providerTab);
+    // Free-Tier Cloud Providers (OpenRouter, Gemini, Groq)
+    auto* otherGroup = new QGroupBox("OpenRouter / Gemini / Groq (Free-Tier Cloud)", providerTab);
     auto* otherForm = new QFormLayout(otherGroup);
     otherForm->setContentsMargins(16, 20, 16, 16);
     otherForm->setSpacing(12);
@@ -148,17 +150,19 @@ void SettingsDialog::setupUi() {
     otherForm->addRow("OpenRouter Key:", openrouterKey_);
     otherForm->addRow("OpenRouter Model:", openrouterModel_);
 
-    grokKey_ = new QLineEdit(otherGroup);
-    grokKey_->setEchoMode(QLineEdit::Password);
-    grokModel_ = new QLineEdit(otherGroup);
-    otherForm->addRow("xAI Grok Key:", grokKey_);
-    otherForm->addRow("Grok Model:", grokModel_);
+    geminiKey_ = new QLineEdit(otherGroup);
+    geminiKey_->setEchoMode(QLineEdit::Password);
+    geminiModel_ = new QLineEdit(otherGroup);
+    geminiModel_->setPlaceholderText("gemini-2.5-flash");
+    otherForm->addRow("Gemini Key (AI Studio):", geminiKey_);
+    otherForm->addRow("Gemini Model:", geminiModel_);
 
-    hfKey_ = new QLineEdit(otherGroup);
-    hfKey_->setEchoMode(QLineEdit::Password);
-    hfModel_ = new QLineEdit(otherGroup);
-    otherForm->addRow("HuggingFace Key:", hfKey_);
-    otherForm->addRow("HF Model:", hfModel_);
+    groqKey_ = new QLineEdit(otherGroup);
+    groqKey_->setEchoMode(QLineEdit::Password);
+    groqModel_ = new QLineEdit(otherGroup);
+    groqModel_->setPlaceholderText("openai/gpt-oss-120b");
+    otherForm->addRow("Groq Key:", groqKey_);
+    otherForm->addRow("Groq Model:", groqModel_);
     providerLayout->addWidget(otherGroup);
 
     auto* providerScroll = new QScrollArea(tabs);
@@ -253,6 +257,7 @@ void SettingsDialog::setupUi() {
 
     // Chat Message Ordering
     chatOrderCombo_ = new QComboBox(behaviorTab);
+    chatOrderCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     chatOrderCombo_->addItem("Chronological (User first, then AI – like ChatGPT/Gemini)", false);
     chatOrderCombo_->addItem("Latest on top (Newest first)", true);
     formLayout->addRow("Message Order:", chatOrderCombo_);
@@ -362,11 +367,11 @@ void SettingsDialog::loadValues() {
     openrouterKey_->setText(QString::fromStdString(config_.openrouter.api_key));
     openrouterModel_->setText(QString::fromStdString(config_.openrouter.model));
 
-    grokKey_->setText(QString::fromStdString(config_.grok.api_key));
-    grokModel_->setText(QString::fromStdString(config_.grok.model));
+    geminiKey_->setText(QString::fromStdString(config_.gemini.api_key));
+    geminiModel_->setText(QString::fromStdString(config_.gemini.model));
 
-    hfKey_->setText(QString::fromStdString(config_.huggingface.api_key));
-    hfModel_->setText(QString::fromStdString(config_.huggingface.model));
+    groqKey_->setText(QString::fromStdString(config_.groq.api_key));
+    groqModel_->setText(QString::fromStdString(config_.groq.model));
 
     systemPromptEdit_->setPlainText(QString::fromStdString(config_.system_prompt));
     tempSlider_->setValue(static_cast<int>(config_.temperature * 100.0));
@@ -397,11 +402,11 @@ void SettingsDialog::onSaveClicked() {
     config_.openrouter.api_key = openrouterKey_->text().trimmed().toStdString();
     config_.openrouter.model = openrouterModel_->text().trimmed().toStdString();
 
-    config_.grok.api_key = grokKey_->text().trimmed().toStdString();
-    config_.grok.model = grokModel_->text().trimmed().toStdString();
+    config_.gemini.api_key = geminiKey_->text().trimmed().toStdString();
+    config_.gemini.model = geminiModel_->text().trimmed().toStdString();
 
-    config_.huggingface.api_key = hfKey_->text().trimmed().toStdString();
-    config_.huggingface.model = hfModel_->text().trimmed().toStdString();
+    config_.groq.api_key = groqKey_->text().trimmed().toStdString();
+    config_.groq.model = groqModel_->text().trimmed().toStdString();
 
     config_.system_prompt = systemPromptEdit_->toPlainText().trimmed().toStdString();
     config_.temperature = tempSlider_->value() / 100.0;

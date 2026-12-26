@@ -298,11 +298,10 @@ std::string formatAssistantLabel(
     else if (engLower == "openai") provider = "OpenAI";
     else if (engLower == "openrouter") provider = "OpenRouter";
     else if (engLower == "ollama") provider = "Ollama";
-    else if (engLower == "grok") provider = "xAI Grok";
-    else if (engLower == "huggingface") provider = "Hugging Face";
+    else if (engLower == "groq") provider = "Groq";
     else if (engLower == "duckduckgo" || engLower == "duck") provider = "DuckDuckGo";
     else if (engLower == "anthropic") provider = "Anthropic";
-    else if (engLower == "google" || engLower == "gemini") provider = "Google";
+    else if (engLower == "google" || engLower == "gemini") provider = "Google Gemini";
     else if (!engine.empty()) {
         provider = std::string(engine);
         provider[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(provider[0])));

@@ -110,7 +110,7 @@ set(CORE_SOURCES
     src/PollinationsClient.cpp
     src/OllamaClient.cpp
     src/OpenRouterClient.cpp
-    src/HuggingfaceClient.cpp
+    src/WebSearchRag.cpp
     src/ConversationManager.cpp
     src/cli/CliRunner.cpp
     deps/md4c/md4c.c
@@ -128,8 +128,9 @@ set(CORE_HEADERS
     include/ulwai/PollinationsClient.hpp
     include/ulwai/OllamaClient.hpp
     include/ulwai/OpenRouterClient.hpp
-    include/ulwai/GrokClient.hpp
-    include/ulwai/HuggingfaceClient.hpp
+    include/ulwai/GeminiClient.hpp
+    include/ulwai/GroqClient.hpp
+    include/ulwai/WebSearchRag.hpp
     include/ulwai/ConversationManager.hpp
     include/ulwai/cli/CliRunner.hpp
     include/ulwai/Version.hpp
@@ -174,6 +175,7 @@ target_link_libraries(ulwai_core
 )
 if(WIN32)
     target_link_libraries(ulwai_core PUBLIC user32 shell32 psapi)
+    target_compile_definitions(ulwai_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
 if(APPLE)
     find_library(CORE_FOUNDATION CoreFoundation)

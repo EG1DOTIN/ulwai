@@ -235,9 +235,20 @@ void SessionSidebar::updateFontSize(int size) {
     f.setPixelSize(font);
     setFont(f);
     if (newChatBtn_) newChatBtn_->setFont(f);
-    if (sessionList_) sessionList_->setFont(f);
+    if (sessionList_) {
+        sessionList_->setFont(f);
+        sessionList_->doItemsLayout();
+        sessionList_->updateGeometry();
+        sessionList_->update();
+    }
     if (settingsBtn_) settingsBtn_->setFont(f);
     if (exportBtn_) exportBtn_->setFont(f);
+    if (auto* l = layout()) {
+        l->invalidate();
+        l->activate();
+    }
+    updateGeometry();
+    update();
 }
 
 } // namespace ulwai::ui

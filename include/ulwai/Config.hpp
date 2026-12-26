@@ -35,14 +35,15 @@ public:
     bool stream_output{true};
     int font_size{13};
     bool chat_sort_latest_first{false}; // Default: Chronological (User prompt first, then AI response, like ChatGPT/Gemini)
+    std::string web_search_provider{"auto"}; // Web Search RAG source: auto, duckduckgo, wikipedia, stackoverflow, tavily, searxng
 
     EngineConfig pollinations;
     EngineConfig duckduckgo;
     EngineConfig ollama;
     EngineConfig openai;
     EngineConfig openrouter;
-    EngineConfig grok;
-    EngineConfig huggingface;
+    EngineConfig gemini;
+    EngineConfig groq;
 
     [[nodiscard]] bool load(const std::filesystem::path& path = "");
     [[nodiscard]] bool save(const std::filesystem::path& path = "") const;

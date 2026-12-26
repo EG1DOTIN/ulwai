@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QRadioButton>
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QThread>
 #include <QProcess>
@@ -40,11 +41,17 @@ public:
              std::vector<ChatMessage> messages,
              std::string systemPrompt,
              bool streamOutput = true,
+             bool webSearch = false,
+             std::string webProvider = "auto",
+             std::string webQuery = "",
+             std::string manualContext = "",
+             bool appendSources = true,
              QObject* parent = nullptr);
 
     void cancel();
 
 signals:
+    void statusChanged(const QString& status);
     void tokenReceived(const QString& token);
     void finished(const QString& fullText, const QString& error);
 
@@ -56,6 +63,11 @@ private:
     std::vector<ChatMessage> messages_;
     std::string systemPrompt_;
     bool streamOutput_{true};
+    bool webSearch_{false};
+    std::string webProvider_{"auto"};
+    std::string webQuery_;
+    std::string manualContext_;
+    bool appendSources_{true};
     std::atomic<bool> cancelled_{false};
 };
 
@@ -93,6 +105,8 @@ private slots:
     void onStopClicked();
     void onAttachFileClicked();
     void onRemoveAttachmentClicked();
+    void onOpenInBrowserClicked();
+    void onPasteContextClicked();
     void onEngineChanged(int index);
     void onModelChanged(int index);
     void onSessionSelected(const QString& sessionId);
@@ -136,6 +150,10 @@ private:
     QWidget* topBar_{nullptr};
     QHBoxLayout* topBarLayout_{nullptr};
     QPushButton* aboutBtn_{nullptr};
+    QPushButton* refreshLayoutBtn_{nullptr};
+    QPushButton* browserBtn_{nullptr};
+    QPushButton* pasteCtxBtn_{nullptr};
+    QPushButton* attachBtn_{nullptr};
     QPushButton* updateBannerBtn_{nullptr};
     QLabel* attachmentLabel_{nullptr};
     QPushButton* removeAttachmentBtn_{nullptr};
@@ -143,9 +161,12 @@ private:
     QRadioButton* modeChatRadio_{nullptr};
     QRadioButton* modeCodeRadio_{nullptr};
     QRadioButton* modeShellRadio_{nullptr};
+    QCheckBox* webSearchCheckBox_{nullptr};
+    QComboBox* webSourceCombo_{nullptr};
 
     std::string attachedFilePath_;
     std::string attachedFileContent_;
+    std::string attachedManualContext_;
 
     AiWorker* currentWorker_{nullptr};
     AssistantMode activeRequestMode_{AssistantMode::Chat};
@@ -165,9 +186,10 @@ private:
 
     void stopActiveShellProcess();
     void flushShellOutputLive();
-    void submitPromptInternal(const QString& promptText, AssistantMode mode);
+    void submitPromptInternal(const QString& promptText, AssistantMode mode, const QString& webQueryOverride = QString());
 
     void setupUi();
+    void refreshUiLayout();
     void refreshActiveSessionView();
     [[nodiscard]] AssistantMode getSelectedMode() const noexcept;
 };
