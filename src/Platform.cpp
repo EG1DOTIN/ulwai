@@ -32,11 +32,14 @@
 #include "ulwai/Platform.hpp"
 #include <cstdlib>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -49,8 +52,18 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/utsname.h>
+#include <poll.h>
+#include <signal.h>
+#include <errno.h>
 #include <pwd.h>
 #include <fcntl.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <mach/mach.h>
+#include <mach/mach_host.h>
 #endif
 
 namespace ulwai::platform {
@@ -425,6 +438,575 @@ void initConsole() {
         }
     }
 #endif
+}
+
+namespace {
+
+std::string trimAsciiLocal(std::string_view sv) {
+    size_t start = 0;
+    while (start < sv.size() && (sv[start] == ' ' || sv[start] == '\t' || sv[start] == '\r' || sv[start] == '\n')) {
+        ++start;
+    }
+    size_t end = sv.size();
+    while (end > start && (sv[end - 1] == ' ' || sv[end - 1] == '\t' || sv[end - 1] == '\r' || sv[end - 1] == '\n')) {
+        --end;
+    }
+    return std::string(sv.substr(start, end - start));
+}
+
+#if defined(_WIN32)
+std::wstring quoteWinArg(const std::string& arg) {
+    const std::wstring w = utf8ToWide(arg);
+    if (w.empty()) return L"\"\"";
+    if (w.find_first_of(L" \t\n\v\"") == std::wstring::npos) return w;
+    std::wstring out;
+    out.push_back(L'"');
+    for (size_t i = 0; i < w.size(); ++i) {
+        size_t backslashes = 0;
+        while (i < w.size() && w[i] == L'\\') {
+            ++backslashes;
+            ++i;
+        }
+        if (i == w.size()) {
+            out.append(backslashes * 2, L'\\');
+            break;
+        }
+        if (w[i] == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+        } else {
+            out.append(backslashes, L'\\');
+            out.push_back(w[i]);
+        }
+    }
+    out.push_back(L'"');
+    return out;
+}
+#endif
+
+std::string detectArchString() {
+#if defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "arm64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__arm__) || defined(_M_ARM)
+    return "arm";
+#else
+    return "unknown";
+#endif
+}
+
+} // namespace
+
+int executeReadOnlyArgv(const std::vector<std::string>& args,
+                        std::string& output,
+                        int timeoutMs,
+                        size_t maxBytes) {
+    output.clear();
+    if (args.empty() || args[0].empty()) {
+        output = "No command specified.";
+        return -1;
+    }
+    if (timeoutMs <= 0) timeoutMs = 3000;
+
+#if defined(_WIN32)
+    std::wstring cmdLine;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i > 0) cmdLine.push_back(L' ');
+        cmdLine += quoteWinArg(args[i]);
+    }
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr;
+    HANDLE hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+        output = "Failed to create pipe.";
+        return -1;
+    }
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    si.hStdInput = nullptr;
+
+    PROCESS_INFORMATION pi{};
+    const BOOL created = CreateProcessW(
+        nullptr, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(hWrite);
+    if (!created) {
+        CloseHandle(hRead);
+        output = "Failed to launch process.";
+        return -1;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    bool timedOut = false;
+    bool truncated = false;
+    std::array<char, 4096> buf{};
+
+    while (true) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD bytesRead = 0;
+            const DWORD want = static_cast<DWORD>(std::min<size_t>(buf.size(), avail));
+            if (ReadFile(hRead, buf.data(), want, &bytesRead, nullptr) && bytesRead > 0) {
+                if (!truncated) {
+                    const size_t rem = (maxBytes > output.size()) ? (maxBytes - output.size()) : 0;
+                    const size_t take = std::min<size_t>(bytesRead, rem);
+                    output.append(buf.data(), take);
+                    if (take < bytesRead) truncated = true;
+                }
+            }
+            continue;
+        }
+        const DWORD waitRes = WaitForSingleObject(pi.hProcess, 20);
+        if (waitRes == WAIT_OBJECT_0) {
+            // Drain any remaining bytes
+            while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                DWORD bytesRead = 0;
+                const DWORD want = static_cast<DWORD>(std::min<size_t>(buf.size(), avail));
+                if (!ReadFile(hRead, buf.data(), want, &bytesRead, nullptr) || bytesRead == 0) break;
+                if (!truncated) {
+                    const size_t rem = (maxBytes > output.size()) ? (maxBytes - output.size()) : 0;
+                    const size_t take = std::min<size_t>(bytesRead, rem);
+                    output.append(buf.data(), take);
+                    if (take < bytesRead) truncated = true;
+                }
+            }
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timedOut = true;
+            TerminateProcess(pi.hProcess, 124);
+            WaitForSingleObject(pi.hProcess, 500);
+            break;
+        }
+    }
+
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(hRead);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (truncated) output += "\n...[truncated]";
+    if (timedOut) {
+        output += "\n[Timed out]";
+        return 124;
+    }
+    return static_cast<int>(exitCode);
+#else
+    int pipefd[2]{-1, -1};
+    if (pipe(pipefd) != 0) {
+        output = "Failed to create pipe.";
+        return -1;
+    }
+
+    std::vector<std::string> argsCopy = args;
+    std::vector<char*> argv;
+    argv.reserve(argsCopy.size() + 1);
+    for (auto& a : argsCopy) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        output = "Failed to fork process.";
+        return -1;
+    }
+
+    if (pid == 0) {
+        close(pipefd[0]);
+        int devNull = open("/dev/null", O_RDONLY);
+        if (devNull >= 0) {
+            dup2(devNull, STDIN_FILENO);
+            close(devNull);
+        }
+        dup2(pipefd[1], STDOUT_FILENO);
+        dup2(pipefd[1], STDERR_FILENO);
+        close(pipefd[1]);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    int flags = fcntl(pipefd[0], F_GETFL, 0);
+    if (flags >= 0) {
+        (void)fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    bool eof = false;
+    bool timedOut = false;
+    bool truncated = false;
+    std::array<char, 4096> buf{};
+
+    while (!eof) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            timedOut = true;
+            kill(pid, SIGKILL);
+            break;
+        }
+        const int waitMs = static_cast<int>(std::min<int64_t>(
+            100, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()));
+        struct pollfd pfd{};
+        pfd.fd = pipefd[0];
+        pfd.events = POLLIN;
+        const int pr = poll(&pfd, 1, std::max(1, waitMs));
+        if (pr > 0) {
+            while (true) {
+                const ssize_t n = read(pipefd[0], buf.data(), buf.size());
+                if (n > 0) {
+                    if (!truncated) {
+                        const size_t rem = (maxBytes > output.size()) ? (maxBytes - output.size()) : 0;
+                        const size_t take = std::min<size_t>(static_cast<size_t>(n), rem);
+                        output.append(buf.data(), take);
+                        if (take < static_cast<size_t>(n)) truncated = true;
+                    }
+                } else if (n == 0) {
+                    eof = true;
+                    break;
+                } else {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    if (errno == EINTR) continue;
+                    eof = true;
+                    break;
+                }
+            }
+        } else if (pr < 0 && errno != EINTR) {
+            break;
+        }
+    }
+
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (truncated) output += "\n...[truncated]";
+    if (timedOut) {
+        output += "\n[Timed out]";
+        return 124;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
+#endif
+}
+
+MemorySnapshot getMemorySnapshot() {
+    MemorySnapshot snap;
+#if defined(__linux__)
+    std::ifstream in("/proc/meminfo");
+    if (!in.is_open()) return snap;
+    uint64_t memTotalKb = 0;
+    uint64_t memAvailKb = 0;
+    uint64_t memFreeKb = 0;
+    uint64_t swapTotalKb = 0;
+    uint64_t swapFreeKb = 0;
+    bool hasAvail = false;
+    std::string key;
+    uint64_t val = 0;
+    std::string unit;
+    while (in >> key >> val) {
+        std::getline(in, unit);
+        if (key == "MemTotal:") memTotalKb = val;
+        else if (key == "MemAvailable:") { memAvailKb = val; hasAvail = true; }
+        else if (key == "MemFree:") memFreeKb = val;
+        else if (key == "SwapTotal:") swapTotalKb = val;
+        else if (key == "SwapFree:") swapFreeKb = val;
+    }
+    if (memTotalKb > 0) {
+        snap.ok = true;
+        snap.totalBytes = memTotalKb * 1024ULL;
+        const uint64_t effAvailKb = hasAvail ? memAvailKb : memFreeKb;
+        snap.availableBytes = effAvailKb * 1024ULL;
+        snap.usedBytes = (snap.totalBytes >= snap.availableBytes) ? (snap.totalBytes - snap.availableBytes) : 0;
+        snap.swapTotalBytes = swapTotalKb * 1024ULL;
+        const uint64_t swapFreeBytes = swapFreeKb * 1024ULL;
+        snap.swapUsedBytes = (snap.swapTotalBytes >= swapFreeBytes) ? (snap.swapTotalBytes - swapFreeBytes) : 0;
+    }
+#elif defined(__APPLE__)
+    uint64_t memSize = 0;
+    size_t sz = sizeof(memSize);
+    if (sysctlbyname("hw.memsize", &memSize, &sz, nullptr, 0) == 0 && memSize > 0) {
+        snap.ok = true;
+        snap.totalBytes = memSize;
+        vm_size_t pageSize = 0;
+        host_page_size(mach_host_self(), &pageSize);
+        vm_statistics64_data_t vm{};
+        mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+        if (host_statistics64(mach_host_self(), HOST_VM_INFO64,
+                              reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
+            const uint64_t availPages = static_cast<uint64_t>(vm.free_count) + static_cast<uint64_t>(vm.inactive_count);
+            snap.availableBytes = std::min(snap.totalBytes, availPages * static_cast<uint64_t>(pageSize));
+            snap.usedBytes = snap.totalBytes - snap.availableBytes;
+        }
+    }
+    struct xsw_usage xsw{};
+    size_t xswSz = sizeof(xsw);
+    if (sysctlbyname("vm.swapusage", &xsw, &xswSz, nullptr, 0) == 0) {
+        snap.swapTotalBytes = static_cast<uint64_t>(xsw.xsu_total);
+        snap.swapUsedBytes = static_cast<uint64_t>(xsw.xsu_used);
+    }
+#elif defined(_WIN32)
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        snap.ok = true;
+        snap.totalBytes = ms.ullTotalPhys;
+        snap.availableBytes = ms.ullAvailPhys;
+        snap.usedBytes = (snap.totalBytes >= snap.availableBytes) ? (snap.totalBytes - snap.availableBytes) : 0;
+        snap.swapTotalBytes = (ms.ullTotalPageFile >= ms.ullTotalPhys) ? (ms.ullTotalPageFile - ms.ullTotalPhys) : 0;
+        const uint64_t swapAvail = (ms.ullAvailPageFile >= ms.ullAvailPhys) ? (ms.ullAvailPageFile - ms.ullAvailPhys) : 0;
+        snap.swapUsedBytes = (snap.swapTotalBytes >= swapAvail) ? (snap.swapTotalBytes - swapAvail) : 0;
+    }
+#endif
+    return snap;
+}
+
+CpuSnapshot getCpuSnapshot() {
+    CpuSnapshot snap;
+    snap.logicalCores = std::thread::hardware_concurrency();
+#if defined(__linux__)
+    std::ifstream cpuInfo("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpuInfo, line)) {
+        if (line.starts_with("model name") || line.starts_with("Hardware") || line.starts_with("Processor")) {
+            auto colon = line.find(':');
+            if (colon != std::string::npos) {
+                snap.model = trimAsciiLocal(line.substr(colon + 1));
+                if (!snap.model.empty()) break;
+            }
+        }
+    }
+    std::ifstream loadIn("/proc/loadavg");
+    if (loadIn >> snap.load1 >> snap.load5 >> snap.load15) {
+        snap.hasLoadAvg = true;
+    }
+    snap.ok = (snap.logicalCores > 0 || !snap.model.empty() || snap.hasLoadAvg);
+#elif defined(__APPLE__)
+    char buf[256]{};
+    size_t sz = sizeof(buf);
+    if (sysctlbyname("machdep.cpu.brand_string", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
+        snap.model = buf;
+    } else if (sysctlbyname("hw.model", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
+        snap.model = buf;
+    }
+    double loads[3]{};
+    if (getloadavg(loads, 3) == 3) {
+        snap.hasLoadAvg = true;
+        snap.load1 = loads[0];
+        snap.load5 = loads[1];
+        snap.load15 = loads[2];
+    }
+    snap.ok = (snap.logicalCores > 0 || !snap.model.empty());
+#elif defined(_WIN32)
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        wchar_t buf[256]{};
+        DWORD bufSz = sizeof(buf);
+        if (RegQueryValueExW(hKey, L"ProcessorNameString", nullptr, nullptr,
+                             reinterpret_cast<LPBYTE>(buf), &bufSz) == ERROR_SUCCESS) {
+            const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
+            if (utf8Len > 1) {
+                std::string s(static_cast<size_t>(utf8Len - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, buf, -1, s.data(), utf8Len - 1, nullptr, nullptr);
+                snap.model = trimAsciiLocal(s);
+            }
+        }
+        RegCloseKey(hKey);
+    }
+    if (snap.logicalCores == 0) {
+        SYSTEM_INFO si{};
+        GetSystemInfo(&si);
+        snap.logicalCores = si.dwNumberOfProcessors;
+    }
+    snap.ok = (snap.logicalCores > 0 || !snap.model.empty());
+#endif
+    if (snap.model.empty()) snap.model = "Unknown CPU";
+    return snap;
+}
+
+DiskSnapshot getDiskSnapshot(const std::filesystem::path& path) {
+    DiskSnapshot snap;
+    std::filesystem::path target = path;
+    std::error_code ec;
+    if (target.empty()) {
+        target = std::filesystem::current_path(ec);
+        if (ec || target.empty()) target = getHomeDirectory();
+    }
+    ec.clear();
+    const auto sp = std::filesystem::space(target, ec);
+    if (!ec && sp.capacity > 0) {
+        snap.ok = true;
+        snap.path = target.string();
+        snap.totalBytes = sp.capacity;
+        snap.availableBytes = sp.available;
+        snap.usedBytes = (sp.capacity >= sp.free) ? (sp.capacity - sp.free) : 0;
+    }
+    return snap;
+}
+
+OsUptimeSnapshot getOsUptimeSnapshot() {
+    OsUptimeSnapshot snap;
+    snap.architecture = detectArchString();
+#if defined(__linux__)
+    snap.osName = "Linux";
+    std::ifstream osRelease("/etc/os-release");
+    std::string line;
+    while (std::getline(osRelease, line)) {
+        if (line.starts_with("PRETTY_NAME=")) {
+            std::string val = trimAsciiLocal(line.substr(12));
+            if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
+                val = val.substr(1, val.size() - 2);
+            }
+            if (!val.empty()) snap.osName = val;
+            break;
+        }
+    }
+    struct utsname uts{};
+    if (uname(&uts) == 0) {
+        snap.kernel = std::string(uts.sysname) + " " + uts.release;
+        snap.architecture = uts.machine;
+    }
+    std::ifstream up("/proc/uptime");
+    double upSec = 0.0;
+    if (up >> upSec && upSec >= 0.0) {
+        snap.hasUptime = true;
+        snap.uptimeSeconds = static_cast<uint64_t>(upSec);
+    }
+    snap.ok = true;
+#elif defined(__APPLE__)
+    snap.osName = "macOS";
+    struct utsname uts{};
+    if (uname(&uts) == 0) {
+        snap.kernel = std::string(uts.sysname) + " " + uts.release;
+        snap.architecture = uts.machine;
+    }
+    struct timeval boottime{};
+    size_t sz = sizeof(boottime);
+    if (sysctlbyname("kern.boottime", &boottime, &sz, nullptr, 0) == 0) {
+        const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+        if (now >= boottime.tv_sec) {
+            snap.hasUptime = true;
+            snap.uptimeSeconds = static_cast<uint64_t>(now - boottime.tv_sec);
+        }
+    }
+    snap.ok = true;
+#elif defined(_WIN32)
+    snap.osName = "Windows";
+    snap.kernel = "Win32 NT";
+    snap.hasUptime = true;
+    snap.uptimeSeconds = static_cast<uint64_t>(GetTickCount64() / 1000ULL);
+    snap.ok = true;
+#endif
+    return snap;
+}
+
+BatterySnapshot getBatterySnapshot() {
+    BatterySnapshot snap;
+#if defined(__linux__)
+    std::error_code ec;
+    const std::filesystem::path psDir("/sys/class/power_supply");
+    if (!std::filesystem::exists(psDir, ec)) {
+        snap.statusText = "No battery detected (desktop/VM)";
+        return snap;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(psDir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("BAT")) continue;
+        std::ifstream capFile(entry.path() / "capacity");
+        std::ifstream stFile(entry.path() / "status");
+        int pct = -1;
+        if (capFile >> pct) {
+            snap.supported = true;
+            snap.percent = pct;
+            std::string st;
+            if (std::getline(stFile, st)) {
+                snap.statusText = trimAsciiLocal(st);
+                snap.charging = (snap.statusText == "Charging");
+            } else {
+                snap.statusText = "Unknown";
+            }
+            return snap;
+        }
+    }
+    snap.statusText = "No battery detected (AC / desktop / VM)";
+#elif defined(__APPLE__)
+    std::string out;
+    if (executeReadOnlyArgv({"pmset", "-g", "batt"}, out, 2000, 8192) == 0 && !out.empty()) {
+        auto pctPos = out.find('%');
+        if (pctPos != std::string::npos) {
+            size_t start = pctPos;
+            while (start > 0 && std::isdigit(static_cast<unsigned char>(out[start - 1]))) --start;
+            if (start < pctPos) {
+                snap.supported = true;
+                snap.percent = std::stoi(out.substr(start, pctPos - start));
+                snap.charging = (out.find("charging;") != std::string::npos && out.find("discharging") == std::string::npos);
+                snap.statusText = snap.charging ? "Charging" : (out.find("discharging") != std::string::npos ? "Discharging" : "Charged / AC");
+                return snap;
+            }
+        }
+    }
+    snap.statusText = "No battery detected or unavailable";
+#elif defined(_WIN32)
+    SYSTEM_POWER_STATUS sps{};
+    if (GetSystemPowerStatus(&sps) && sps.BatteryLifePercent != 255 && (sps.BatteryFlag & 128) == 0) {
+        snap.supported = true;
+        snap.percent = static_cast<int>(sps.BatteryLifePercent);
+        snap.charging = (sps.ACLineStatus == 1) || ((sps.BatteryFlag & 8) != 0);
+        snap.statusText = snap.charging ? "Charging / AC" : "Discharging";
+        return snap;
+    }
+    snap.statusText = "No battery detected (AC / desktop / VM)";
+#endif
+    return snap;
+}
+
+TemperatureSnapshot getTemperatureSnapshot() {
+    TemperatureSnapshot snap;
+#if defined(__linux__)
+    std::error_code ec;
+    const std::filesystem::path tzDir("/sys/class/thermal");
+    if (!std::filesystem::exists(tzDir, ec)) {
+        snap.note = "No thermal sensors exposed on this system.";
+        return snap;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(tzDir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("thermal_zone")) continue;
+        std::ifstream tempIn(entry.path() / "temp");
+        long milliC = 0;
+        if (!(tempIn >> milliC) || milliC <= -10000 || milliC >= 150000) continue;
+        std::string label = name;
+        std::ifstream typeIn(entry.path() / "type");
+        std::string t;
+        if (std::getline(typeIn, t)) {
+            t = trimAsciiLocal(t);
+            if (!t.empty()) label = t;
+        }
+        snap.readings.push_back({label, static_cast<double>(milliC) / 1000.0});
+        if (snap.readings.size() >= 12) break;
+    }
+    if (!snap.readings.empty()) {
+        snap.supported = true;
+    } else {
+        snap.note = "No readable thermal zones found (common in VMs/containers).";
+    }
+#elif defined(__APPLE__)
+    snap.note = "CPU temperature reading requires platform SMC tools (not bundled to stay zero-dependency).";
+#elif defined(_WIN32)
+    snap.note = "CPU temperature reading requires privileged WMI/vendor drivers (not bundled to stay read-only and zero-dependency).";
+#endif
+    return snap;
 }
 
 } // namespace ulwai::platform

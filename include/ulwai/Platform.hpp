@@ -8,11 +8,67 @@
 
 #pragma once
 
-#include <string>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace ulwai::platform {
+
+struct MemorySnapshot {
+    bool ok{false};
+    uint64_t totalBytes{0};
+    uint64_t availableBytes{0};
+    uint64_t usedBytes{0};
+    uint64_t swapTotalBytes{0};
+    uint64_t swapUsedBytes{0};
+};
+
+struct CpuSnapshot {
+    bool ok{false};
+    std::string model;
+    unsigned int logicalCores{0};
+    bool hasLoadAvg{false};
+    double load1{0.0};
+    double load5{0.0};
+    double load15{0.0};
+};
+
+struct DiskSnapshot {
+    bool ok{false};
+    std::string path;
+    uint64_t totalBytes{0};
+    uint64_t availableBytes{0};
+    uint64_t usedBytes{0};
+};
+
+struct OsUptimeSnapshot {
+    bool ok{false};
+    std::string osName;
+    std::string kernel;
+    std::string architecture;
+    bool hasUptime{false};
+    uint64_t uptimeSeconds{0};
+};
+
+struct BatterySnapshot {
+    bool supported{false};
+    int percent{-1};
+    bool charging{false};
+    std::string statusText;
+};
+
+struct TempReading {
+    std::string label;
+    double celsius{0.0};
+};
+
+struct TemperatureSnapshot {
+    bool supported{false};
+    std::vector<TempReading> readings;
+    std::string note;
+};
 
 [[nodiscard]] std::filesystem::path getHomeDirectory();
 [[nodiscard]] std::filesystem::path getConfigDirectory();
@@ -20,8 +76,23 @@ namespace ulwai::platform {
 [[nodiscard]] std::filesystem::path getDefaultConfigFilePath();
 
 [[nodiscard]] int executeCommand(const std::string& command, std::string& output);
+/**
+ * @brief Executes an executable directly via argv (NO shell interpolation) with timeout and byte cap.
+ */
+[[nodiscard]] int executeReadOnlyArgv(const std::vector<std::string>& args,
+                                      std::string& output,
+                                      int timeoutMs = 3000,
+                                      size_t maxBytes = 65536);
+
 [[nodiscard]] bool openCommandInTerminal(const std::string& command);
 [[nodiscard]] std::string getSystemEnvironmentSummary();
+[[nodiscard]] MemorySnapshot getMemorySnapshot();
+[[nodiscard]] CpuSnapshot getCpuSnapshot();
+[[nodiscard]] DiskSnapshot getDiskSnapshot(const std::filesystem::path& path = {});
+[[nodiscard]] OsUptimeSnapshot getOsUptimeSnapshot();
+[[nodiscard]] BatterySnapshot getBatterySnapshot();
+[[nodiscard]] TemperatureSnapshot getTemperatureSnapshot();
+
 void copyToClipboard(const std::string& text);
 void openFileInDefaultEditor(const std::filesystem::path& path);
 void initConsole();

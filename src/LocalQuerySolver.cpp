@@ -4,6 +4,7 @@
  */
 
 #include "ulwai/LocalQuerySolver.hpp"
+#include "ulwai/Platform.hpp"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -74,7 +75,7 @@ bool hasCodeOrExplainIntent(std::string_view lower) noexcept {
 bool hasMixedQuestionTail(std::string_view lower) noexcept {
     static constexpr std::string_view kMixed[] = {
         "suggest", "recommend", "plan", "write an email", "draft", "recipe",
-        "why is", "why am", "should i", "tell me a", "and also", "and tell me",
+        "why is", "why am", "why", "should i", "tell me a", "and also", "and tell me",
         "and help", "and suggest"
     };
     for (std::string_view kw : kMixed) {
@@ -625,6 +626,136 @@ LocalQueryResult handleFormatJson(const std::string& arg) {
     return {true, out.str(), "Native C++: nlohmann/json validate & pretty-print", ""};
 }
 
+std::string formatBytesHuman(uint64_t bytes) {
+    static constexpr const char* kUnits[] = {"B", "KB", "MB", "GB", "TB"};
+    double val = static_cast<double>(bytes);
+    size_t idx = 0;
+    while (val >= 1024.0 && idx < 4) {
+        val /= 1024.0;
+        ++idx;
+    }
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(idx >= 2 ? 2 : 0) << val << " " << kUnits[idx];
+    return ss.str();
+}
+
+std::string formatDurationHuman(uint64_t totalSeconds) {
+    const uint64_t days = totalSeconds / 86400ULL;
+    const uint64_t hours = (totalSeconds % 86400ULL) / 3600ULL;
+    const uint64_t mins = (totalSeconds % 3600ULL) / 60ULL;
+    const uint64_t secs = totalSeconds % 60ULL;
+    std::ostringstream ss;
+    if (days > 0) ss << days << "d ";
+    if (days > 0 || hours > 0) ss << hours << "h ";
+    if (days > 0 || hours > 0 || mins > 0) ss << mins << "m ";
+    ss << secs << "s";
+    return ss.str();
+}
+
+LocalQueryResult handleRamUsage() {
+    auto snap = platform::getMemorySnapshot();
+    const std::string cmd = "Native OS API: /proc/meminfo | sysctl+vm_stat | GlobalMemoryStatusEx";
+    if (!snap.ok) {
+        return {false, "Unable to read memory usage on this platform.", cmd, ""};
+    }
+    const double pct = snap.totalBytes > 0
+        ? (static_cast<double>(snap.usedBytes) * 100.0 / static_cast<double>(snap.totalBytes))
+        : 0.0;
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1)
+        << "**RAM & Swap Usage:**\n"
+        << "- **Used:** `" << formatBytesHuman(snap.usedBytes) << "` / `" << formatBytesHuman(snap.totalBytes)
+        << "` (" << pct << "%)\n"
+        << "- **Available:** `" << formatBytesHuman(snap.availableBytes) << "`";
+    if (snap.swapTotalBytes > 0) {
+        out << "\n- **Swap:** `" << formatBytesHuman(snap.swapUsedBytes) << "` / `"
+            << formatBytesHuman(snap.swapTotalBytes) << "`";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleCpuInfo() {
+    auto snap = platform::getCpuSnapshot();
+    const std::string cmd = "Native OS API: /proc/cpuinfo+/proc/loadavg | sysctl | Registry+GetSystemInfo";
+    if (!snap.ok) {
+        return {false, "Unable to read CPU information on this platform.", cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**CPU Information:**\n"
+        << "- **Model:** `" << snap.model << "`\n"
+        << "- **Logical Cores:** `" << snap.logicalCores << "`";
+    if (snap.hasLoadAvg) {
+        out << std::fixed << std::setprecision(2)
+            << "\n- **Load Average (1m / 5m / 15m):** `"
+            << snap.load1 << "` / `" << snap.load5 << "` / `" << snap.load15 << "`";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleDiskSpace() {
+    auto snap = platform::getDiskSnapshot();
+    const std::string cmd = "Native C++: std::filesystem::space(cwd)";
+    if (!snap.ok) {
+        return {false, "Unable to read disk space for current path.", cmd, ""};
+    }
+    const double pct = snap.totalBytes > 0
+        ? (static_cast<double>(snap.usedBytes) * 100.0 / static_cast<double>(snap.totalBytes))
+        : 0.0;
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1)
+        << "**Disk Space (`" << snap.path << "`):**\n"
+        << "- **Used:** `" << formatBytesHuman(snap.usedBytes) << "` / `" << formatBytesHuman(snap.totalBytes)
+        << "` (" << pct << "%)\n"
+        << "- **Available:** `" << formatBytesHuman(snap.availableBytes) << "`";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleOsUptime() {
+    auto snap = platform::getOsUptimeSnapshot();
+    const std::string cmd = "Native OS API: /etc/os-release+uname+/proc/uptime | sysctl | GetTickCount64";
+    if (!snap.ok) {
+        return {false, "Unable to read OS/uptime info on this platform.", cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**OS & Uptime:**\n"
+        << "- **OS:** `" << snap.osName << "`";
+    if (!snap.kernel.empty()) out << "\n- **Kernel:** `" << snap.kernel << "`";
+    out << "\n- **Architecture:** `" << snap.architecture << "`";
+    if (snap.hasUptime) {
+        out << "\n- **Uptime:** `" << formatDurationHuman(snap.uptimeSeconds) << "`";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleBatteryStatus() {
+    auto snap = platform::getBatterySnapshot();
+    const std::string cmd = "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus";
+    std::ostringstream out;
+    if (!snap.supported) {
+        out << "**Battery Status:** " << (snap.statusText.empty() ? "No battery detected." : snap.statusText);
+        return {true, out.str(), cmd, out.str()};
+    }
+    out << "**Battery Status:**\n"
+        << "- **Charge:** `" << snap.percent << "%`\n"
+        << "- **State:** `" << snap.statusText << "`";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleTemperatures() {
+    auto snap = platform::getTemperatureSnapshot();
+    const std::string cmd = "Native OS API: /sys/class/thermal/thermal_zone*/temp";
+    std::ostringstream out;
+    if (!snap.supported) {
+        out << "**System Temperatures:** " << (snap.note.empty() ? "Not supported on this platform." : snap.note);
+        return {true, out.str(), cmd, out.str()};
+    }
+    out << std::fixed << std::setprecision(1) << "**System Temperatures:**\n";
+    for (const auto& r : snap.readings) {
+        out << "- **" << r.label << ":** `" << r.celsius << " °C`\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
 } // namespace
 
 // ─── Public Policy Helpers ────────────────────────────────────────────────────
@@ -674,6 +805,19 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "format json: {\"a\":1}", "Native C++: nlohmann/json validate & pretty-print", true},
         {LocalTaskId::Sha256Hash, "Utilities", "SHA-256 Hash...",
          "sha256: ", "Native C++: FIPS 180-4 SHA-256", true},
+
+        {LocalTaskId::RamUsage, "System & Hardware", "RAM & Swap Usage",
+         "ram usage", "Native OS API: /proc/meminfo | sysctl+vm_stat | GlobalMemoryStatusEx", false},
+        {LocalTaskId::CpuInfo, "System & Hardware", "CPU Model, Cores & Load",
+         "cpu info", "Native OS API: /proc/cpuinfo+/proc/loadavg | sysctl | Registry+GetSystemInfo", false},
+        {LocalTaskId::DiskSpace, "System & Hardware", "Disk Space (Current Path)",
+         "disk space", "Native C++: std::filesystem::space(cwd)", false},
+        {LocalTaskId::OsUptime, "System & Hardware", "OS, Kernel & Uptime",
+         "system uptime", "Native OS API: /etc/os-release+uname+/proc/uptime | sysctl | GetTickCount64", false},
+        {LocalTaskId::BatteryStatus, "System & Hardware", "Battery Status",
+         "battery status", "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus", false},
+        {LocalTaskId::Temperatures, "System & Hardware", "System Temperatures",
+         "cpu temperature", "Native OS API: /sys/class/thermal/thermal_zone*/temp", false},
     };
     return kTasks;
 }
@@ -967,6 +1111,47 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
         return makeMatch(LocalTaskId::CurrentTimeDate, kind);
     }
 
+    // Phase 2: Read-only System & Hardware snapshots
+    if (containsWord(lower, "ram usage") || containsWord(lower, "memory usage") ||
+        containsWord(lower, "free ram") || containsWord(lower, "how much ram") ||
+        containsWord(lower, "my ram") || containsWord(lower, "swap usage") ||
+        containsWord(lower, "free memory") || lower == "ram" || lower == "memory") {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::RamUsage, kind);
+    }
+    if (containsWord(lower, "cpu info") || containsWord(lower, "cpu usage") ||
+        containsWord(lower, "cpu load") || containsWord(lower, "cpu cores") ||
+        containsWord(lower, "how many cores") || containsWord(lower, "load average") ||
+        containsWord(lower, "my cpu") || lower == "cpu" || lower == "processor") {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::CpuInfo, kind);
+    }
+    if (containsWord(lower, "disk space") || containsWord(lower, "free disk") ||
+        containsWord(lower, "disk usage") || containsWord(lower, "storage left") ||
+        containsWord(lower, "how much disk") || containsWord(lower, "free space") ||
+        containsWord(lower, "my disk") || lower == "disk" || lower == "storage") {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::DiskSpace, kind);
+    }
+    if (containsWord(lower, "uptime") || containsWord(lower, "os info") ||
+        containsWord(lower, "system info") || containsWord(lower, "os version") ||
+        containsWord(lower, "kernel version") || containsWord(lower, "what os") ||
+        containsWord(lower, "system uptime") || containsWord(lower, "os uptime")) {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::OsUptime, kind);
+    }
+    if (containsWord(lower, "battery")) {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::BatteryStatus, kind);
+    }
+    if (containsWord(lower, "cpu temp") || containsWord(lower, "cpu temperature") ||
+        containsWord(lower, "system temp") || containsWord(lower, "system temperature") ||
+        containsWord(lower, "thermal") || containsWord(lower, "overheating") ||
+        lower == "temperature" || lower == "temperatures" || lower == "temps") {
+        MatchKind kind = hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact;
+        return makeMatch(LocalTaskId::Temperatures, kind);
+    }
+
     return none;
 }
 
@@ -1005,6 +1190,12 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
             return {true, "**SHA-256:** `" + hash + "`",
                     "Native C++: FIPS 180-4 SHA-256", hash};
         }
+        case LocalTaskId::RamUsage:       return handleRamUsage();
+        case LocalTaskId::CpuInfo:        return handleCpuInfo();
+        case LocalTaskId::DiskSpace:      return handleDiskSpace();
+        case LocalTaskId::OsUptime:       return handleOsUptime();
+        case LocalTaskId::BatteryStatus:  return handleBatteryStatus();
+        case LocalTaskId::Temperatures:   return handleTemperatures();
         default:
             return {false, "Local task is not implemented in this phase.", "", ""};
     }

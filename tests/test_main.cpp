@@ -1400,7 +1400,31 @@ void testLocalQuerySolver() {
     auto statsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("word count: one two three"));
     CHECK(statsRes.ok && statsRes.output.find("3") != std::string::npos);
 
-    std::cout << "[PASS] LocalQuerySolver (Phase 1) tests passed." << std::endl;
+    // 10. Phase 2: Cross-platform System & Hardware snapshots
+    CHECK(ulwai::local::matchLocalQuery("ram usage").taskId == LocalTaskId::RamUsage);
+    CHECK(ulwai::local::matchLocalQuery("my ram is high, why?").kind == MatchKind::ContextOnly);
+    CHECK(ulwai::local::matchLocalQuery("cpu info").taskId == LocalTaskId::CpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("disk space").taskId == LocalTaskId::DiskSpace);
+    CHECK(ulwai::local::matchLocalQuery("system uptime").taskId == LocalTaskId::OsUptime);
+    CHECK(ulwai::local::matchLocalQuery("battery status").taskId == LocalTaskId::BatteryStatus);
+    CHECK(ulwai::local::matchLocalQuery("cpu temperature").taskId == LocalTaskId::Temperatures);
+    CHECK(ulwai::local::matchLocalQuery("write a bash script to check ram usage").kind == MatchKind::None);
+
+    auto memSnap = ulwai::platform::getMemorySnapshot();
+    CHECK(memSnap.ok && memSnap.totalBytes > 0 && memSnap.availableBytes <= memSnap.totalBytes);
+    auto cpuSnap = ulwai::platform::getCpuSnapshot();
+    CHECK(cpuSnap.ok && cpuSnap.logicalCores > 0 && !cpuSnap.model.empty());
+    auto diskSnap = ulwai::platform::getDiskSnapshot();
+    CHECK(diskSnap.ok && diskSnap.totalBytes > 0);
+    auto osSnap = ulwai::platform::getOsUptimeSnapshot();
+    CHECK(osSnap.ok && !osSnap.osName.empty() && !osSnap.architecture.empty());
+    // Battery & temperature may be unsupported on desktops/VMs; must return graceful non-empty output
+    auto battRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("battery status"));
+    CHECK(battRes.ok && !battRes.output.empty());
+    auto tempRes2 = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("cpu temperature"));
+    CHECK(tempRes2.ok && !tempRes2.output.empty());
+
+    std::cout << "[PASS] LocalQuerySolver (Phase 1 & 2) tests passed." << std::endl;
 }
 
 int main() {
