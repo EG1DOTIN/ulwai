@@ -1527,6 +1527,20 @@ void testLocalQuerySolver() {
     CHECK(ulwai::local::matchLocalQuery("dns servers").taskId == LocalTaskId::DnsServers);
     CHECK(ulwai::local::matchLocalQuery("git log").taskId == LocalTaskId::GitLog);
     CHECK(ulwai::local::matchLocalQuery("git branches").taskId == LocalTaskId::GitBranches);
+    {
+        auto gitBranchMatch = ulwai::local::matchLocalQuery("git branches \".\"");
+        CHECK(gitBranchMatch.taskId == LocalTaskId::GitBranches);
+        CHECK(gitBranchMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitLogMatch = ulwai::local::matchLocalQuery("git log \".\"");
+        CHECK(gitLogMatch.taskId == LocalTaskId::GitLog);
+        CHECK(gitLogMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitStatMatch = ulwai::local::matchLocalQuery("git status \".\"");
+        CHECK(gitStatMatch.taskId == LocalTaskId::GitSummary);
+        CHECK(gitStatMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitBranchesRes = ulwai::local::executeLocalTask(gitBranchMatch);
+        // Should execute cleanly (either inside a repo or report "Not inside a git repository")
+        CHECK(!gitBranchesRes.output.empty() && gitBranchesRes.commandPreview.find("-C ") != std::string::npos);
+    }
     CHECK(ulwai::local::matchLocalQuery("write a script to show gpu info").kind == MatchKind::None);
 
     auto gpuRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("gpu info"));

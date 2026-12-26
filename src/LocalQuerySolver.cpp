@@ -1147,16 +1147,17 @@ LocalQueryResult handleToolVersions(const std::string& arg) {
     return {true, out.str(), cmd, out.str()};
 }
 
-LocalQueryResult handleGitSummary() {
-    const std::string cmd = "argv-only: git rev-parse --abbrev-ref HEAD; git status --short; git log -1 --oneline";
+LocalQueryResult handleGitSummary(const std::string& arg) {
+    const std::filesystem::path repo = normalizeUserPath(arg);
+    const std::string cmd = "argv-only: git -C \"" + repo.string() + "\" rev-parse / status --short / log -1 --oneline";
     std::string branchOut;
-    if (platform::executeReadOnlyArgv({"git", "rev-parse", "--abbrev-ref", "HEAD"}, branchOut, 2000, 4096) != 0) {
-        return {false, "**Git Summary:** Not inside a git repository (or `git` is not installed).", cmd, ""};
+    if (platform::executeReadOnlyArgv({"git", "-C", repo.string(), "rev-parse", "--abbrev-ref", "HEAD"}, branchOut, 2000, 4096) != 0) {
+        return {false, "**Git Summary (`" + repo.string() + "`):** Not inside a git repository (or `git` is not installed).", cmd, ""};
     }
     std::string statusOut;
-    (void)platform::executeReadOnlyArgv({"git", "status", "--short"}, statusOut, 2000, 16384);
+    (void)platform::executeReadOnlyArgv({"git", "-C", repo.string(), "status", "--short"}, statusOut, 2000, 16384);
     std::string logOut;
-    (void)platform::executeReadOnlyArgv({"git", "log", "-1", "--oneline"}, logOut, 2000, 4096);
+    (void)platform::executeReadOnlyArgv({"git", "-C", repo.string(), "log", "-1", "--oneline"}, logOut, 2000, 4096);
 
     size_t changedCount = 0;
     std::istringstream iss(statusOut);
@@ -1166,7 +1167,7 @@ LocalQueryResult handleGitSummary() {
     }
 
     std::ostringstream out;
-    out << "**Git Summary:**\n"
+    out << "**Git Summary (`" << repo.string() << "`):**\n"
         << "- **Branch:** `" << firstLineTrimmed(branchOut) << "`\n"
         << "- **Last Commit:** `" << (logOut.empty() ? "(none)" : firstLineTrimmed(logOut)) << "`\n"
         << "- **Modified / Untracked Files:** `" << changedCount << "`";
@@ -1327,7 +1328,7 @@ LocalQueryResult handleSystemDetails(int tier) {
         out << handleTopProcesses().output << "\n\n";
         out << handleTopRamProcesses().output << "\n\n";
         out << handleToolVersions("").output << "\n\n";
-        auto git = handleGitSummary();
+        auto git = handleGitSummary("");
         if (git.ok) out << git.output << "\n";
     }
     return {true, out.str(), cmd, out.str()};
@@ -1356,22 +1357,24 @@ LocalQueryResult handleDnsServers() {
     return {true, out.str(), srcCmd, out.str()};
 }
 
-LocalQueryResult handleGitLog() {
-    const std::string cmd = "argv-only: git log -10 --oneline --decorate";
+LocalQueryResult handleGitLog(const std::string& arg) {
+    const std::filesystem::path repo = normalizeUserPath(arg);
+    const std::string cmd = "argv-only: git -C \"" + repo.string() + "\" log -10 --oneline --decorate";
     std::string raw;
-    if (platform::executeReadOnlyArgv({"git", "log", "-10", "--oneline", "--decorate"}, raw, 2000, 16384) != 0) {
-        return {false, "**Git Log:** Not inside a git repository (or `git` unavailable).", cmd, ""};
+    if (platform::executeReadOnlyArgv({"git", "-C", repo.string(), "log", "-10", "--oneline", "--decorate"}, raw, 2000, 16384) != 0) {
+        return {false, "**Git Log (`" + repo.string() + "`):** Not inside a git repository (or `git` unavailable).", cmd, ""};
     }
-    return {true, "**Recent Git Commits:**\n```text\n" + trim(raw) + "\n```", cmd, ""};
+    return {true, "**Recent Git Commits (`" + repo.string() + "`):**\n```text\n" + trim(raw) + "\n```", cmd, ""};
 }
 
-LocalQueryResult handleGitBranches() {
-    const std::string cmd = "argv-only: git branch -a";
+LocalQueryResult handleGitBranches(const std::string& arg) {
+    const std::filesystem::path repo = normalizeUserPath(arg);
+    const std::string cmd = "argv-only: git -C \"" + repo.string() + "\" branch -a";
     std::string raw;
-    if (platform::executeReadOnlyArgv({"git", "branch", "-a"}, raw, 2000, 16384) != 0) {
-        return {false, "**Git Branches:** Not inside a git repository (or `git` unavailable).", cmd, ""};
+    if (platform::executeReadOnlyArgv({"git", "-C", repo.string(), "branch", "-a"}, raw, 2000, 16384) != 0) {
+        return {false, "**Git Branches (`" + repo.string() + "`):** Not inside a git repository (or `git` unavailable).", cmd, ""};
     }
-    return {true, "**Git Branches:**\n```text\n" + trim(raw) + "\n```", cmd, ""};
+    return {true, "**Git Branches (`" + repo.string() + "`):**\n```text\n" + trim(raw) + "\n```", cmd, ""};
 }
 
 bool parseIsoDateToUtcTime(std::string_view s, std::time_t& out) {
@@ -1601,12 +1604,12 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "file sha256 ", "Native C++: streaming FIPS 180-4 SHA-256 (max 256 MB)", true, PathPickerKind::File, "file sha256"},
         {LocalTaskId::ToolVersions, "Files & Developer", "Developer Tool Versions",
          "tool versions", "argv-only read-only: <tool> --version (allow-listed)", false, PathPickerKind::None, ""},
-        {LocalTaskId::GitSummary, "Files & Developer", "Git Repository Summary",
-         "git status", "argv-only: git rev-parse / status --short / log -1 --oneline", false, PathPickerKind::None, ""},
-        {LocalTaskId::GitLog, "Files & Developer", "Git Recent Commits (10)",
-         "git log", "argv-only: git log -10 --oneline --decorate", false, PathPickerKind::None, ""},
-        {LocalTaskId::GitBranches, "Files & Developer", "Git Branches",
-         "git branches", "argv-only: git branch -a", false, PathPickerKind::None, ""},
+        {LocalTaskId::GitSummary, "Files & Developer", "Git Repository Summary...",
+         "git status .", "argv-only: git -C <repo> rev-parse / status --short / log -1 --oneline", true, PathPickerKind::Directory, "git status"},
+        {LocalTaskId::GitLog, "Files & Developer", "Git Recent Commits (10)...",
+         "git log .", "argv-only: git -C <repo> log -10 --oneline --decorate", true, PathPickerKind::Directory, "git log"},
+        {LocalTaskId::GitBranches, "Files & Developer", "Git Branches...",
+         "git branches .", "argv-only: git -C <repo> branch -a", true, PathPickerKind::Directory, "git branches"},
     };
     return kTasks;
 }
@@ -1634,7 +1637,7 @@ const std::vector<AiShellTaskSpec>& getAiShellTasks() {
         {"Packages & Installs", "Clean Package Cache", "clean unused package cache safely", "apt autoremove / brew cleanup", false, true},
 
         // 3. Downloads & Transfers
-        {"Downloads & Transfers", "Download File (URL)...", "download file from URL to current folder: ", "curl -fLO / wget", true, false},
+        {"Downloads & Transfers", "Download File (URL)...", "download file from URL (and target folder): ", "curl -fLO / wget", true, false},
         {"Downloads & Transfers", "Resume Download (URL)...", "resume interrupted file download from URL: ", "curl -C - -fLO / wget -c", true, false},
         {"Downloads & Transfers", "Verify File Checksum...", "verify SHA-256 checksum of downloaded file against expected hash: ", "sha256sum / shasum / certutil", true, false},
         {"Downloads & Transfers", "Copy File via SSH (scp)...", "copy file over SSH using scp: ", "Opens in terminal for password/SSH prompt", true, true},
@@ -1665,10 +1668,10 @@ const std::vector<AiShellTaskSpec>& getAiShellTasks() {
         {"Network & Diagnostics", "Wi-Fi Signal & SSID", "show current Wi-Fi network name and signal strength", "nmcli / iwconfig / netsh wlan", false, false},
 
         // 7. Developer, Git & Containers
-        {"Developer, Git & Containers", "Search Text in Project...", "search for text pattern recursively in current project: ", "rg / grep -rn / findstr", true, false},
-        {"Developer, Git & Containers", "Create Python venv...", "create Python virtual environment named: ", "python3 -m venv", true, false},
-        {"Developer, Git & Containers", "Clean & Rebuild CMake", "clean and rebuild CMake project in build directory", "cmake --build build --clean-first -j", false, false},
-        {"Developer, Git & Containers", "Git Undo Last Commit (Soft)", "undo last git commit while keeping staged changes", "git reset --soft HEAD~1", false, false},
+        {"Developer, Git & Containers", "Search Text in Project...", "search for text pattern in folder <path>: ", "rg / grep -rn / findstr", true, false},
+        {"Developer, Git & Containers", "Create Python venv...", "create Python virtual environment in folder: ", "python3 -m venv", true, false},
+        {"Developer, Git & Containers", "Clean & Rebuild CMake...", "clean and rebuild CMake project in folder: ", "cmake --build build --clean-first -j", true, false},
+        {"Developer, Git & Containers", "Git Undo Last Commit (Soft)...", "undo last git commit (soft) in repo: ", "git reset --soft HEAD~1", true, false},
         {"Developer, Git & Containers", "List Running Docker Containers", "list running Docker containers", "docker ps", false, false},
         {"Developer, Git & Containers", "Generate SSH Key Pair...", "generate ed25519 SSH key pair with comment: ", "Opens in terminal for passphrase", true, true},
 
@@ -1983,6 +1986,22 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
         if (const auto* spec = findLocalTaskSpec(id)) {
             m.label = std::string(spec->label);
             m.commandPreview = std::string(spec->commandPreview);
+            if (id == LocalTaskId::GitBranches) {
+                m.commandPreview = "argv-only: git -C \"" + normalizeUserPath(m.argument).string() + "\" branch -a";
+            } else if (id == LocalTaskId::GitLog) {
+                m.commandPreview = "argv-only: git -C \"" + normalizeUserPath(m.argument).string() + "\" log -10 --oneline --decorate";
+            } else if (id == LocalTaskId::GitSummary) {
+                m.commandPreview = "argv-only: git -C \"" + normalizeUserPath(m.argument).string() + "\" rev-parse / status --short / log -1 --oneline";
+            } else if (id == LocalTaskId::DiskSpace) {
+                m.commandPreview = "Native C++: std::filesystem::space(\"" + normalizeUserPath(m.argument).string() + "\")";
+            } else if (id == LocalTaskId::FolderSummary || id == LocalTaskId::LargestFiles ||
+                       id == LocalTaskId::ProjectStats || id == LocalTaskId::RecentFiles) {
+                m.commandPreview = "Native C++: std::filesystem scan \"" + normalizeUserPath(m.argument).string() + "\" (max 5,000 entries)";
+            } else if (id == LocalTaskId::FileInfo && !m.argument.empty()) {
+                m.commandPreview = "Native C++: std::filesystem metadata \"" + normalizeUserPath(m.argument).string() + "\"";
+            } else if (id == LocalTaskId::FileSha256 && !m.argument.empty()) {
+                m.commandPreview = "Native C++: streaming SHA-256 \"" + normalizeUserPath(m.argument).string() + "\"";
+            }
         }
         return m;
     };
@@ -2145,6 +2164,18 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     if (lower.starts_with("recent files ") || lower.starts_with("recently modified ")) {
         const size_t sp = lower.starts_with("recent files ") ? 13 : 18;
         return makeMatch(LocalTaskId::RecentFiles, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+    if (lower.starts_with("git branches ") || lower.starts_with("git branch ")) {
+        const size_t sp = lower.starts_with("git branches ") ? 13 : 11;
+        return makeMatch(LocalTaskId::GitBranches, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+    if (lower.starts_with("git log ") || lower.starts_with("recent commits ")) {
+        const size_t sp = lower.starts_with("git log ") ? 8 : 15;
+        return makeMatch(LocalTaskId::GitLog, MatchKind::Exact, trim(trimmed.substr(sp)));
+    }
+    if (lower.starts_with("git status ") || lower.starts_with("git summary ")) {
+        const size_t sp = lower.starts_with("git status ") ? 11 : 12;
+        return makeMatch(LocalTaskId::GitSummary, MatchKind::Exact, trim(trimmed.substr(sp)));
     }
 
     if (containsWord(lower, "recent files") || containsWord(lower, "recently modified")) {
@@ -2342,7 +2373,7 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         case LocalTaskId::FileInfo:       return handleFileInfo(match.argument);
         case LocalTaskId::FileSha256:     return handleFileSha256(match.argument);
         case LocalTaskId::ToolVersions:   return handleToolVersions(match.argument);
-        case LocalTaskId::GitSummary:          return handleGitSummary();
+        case LocalTaskId::GitSummary:          return handleGitSummary(match.argument);
         case LocalTaskId::TopProcesses:        return handleTopProcesses();
         case LocalTaskId::TopRamProcesses:     return handleTopRamProcesses();
         case LocalTaskId::GpuInfo:             return handleGpuInfo();
@@ -2354,8 +2385,8 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         case LocalTaskId::PcHealth:            return handlePcHealth();
         case LocalTaskId::ActiveConnections:   return handleActiveConnections();
         case LocalTaskId::DnsServers:          return handleDnsServers();
-        case LocalTaskId::GitLog:              return handleGitLog();
-        case LocalTaskId::GitBranches:         return handleGitBranches();
+        case LocalTaskId::GitLog:              return handleGitLog(match.argument);
+        case LocalTaskId::GitBranches:         return handleGitBranches(match.argument);
         case LocalTaskId::DateDiff:            return handleDateDiff(match.argument);
         case LocalTaskId::UrlEncode: {
             std::string enc = utils::urlEncode(match.argument);
