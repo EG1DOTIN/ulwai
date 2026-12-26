@@ -66,6 +66,33 @@ std::string urlEncode(std::string_view value) {
     return escaped;
 }
 
+std::string urlDecode(std::string_view value) {
+    auto hexVal = [](char c) noexcept -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        return -1;
+    };
+    std::string out;
+    out.reserve(value.size());
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '%' && i + 2 < value.size()) {
+            const int hi = hexVal(value[i + 1]);
+            const int lo = hexVal(value[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        } else if (value[i] == '+') {
+            out.push_back(' ');
+            continue;
+        }
+        out.push_back(value[i]);
+    }
+    return out;
+}
+
 std::string escapeHtml(std::string_view text) {
     std::string out;
     out.reserve(text.size() + 16);

@@ -5,6 +5,7 @@
 
 #include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/Platform.hpp"
+#include "ulwai/Utils.hpp"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -1188,6 +1189,280 @@ LocalQueryResult handleTopProcesses() {
     return {true, out.str(), srcCmd, ""};
 }
 
+LocalQueryResult handleTopRamProcesses() {
+    std::string raw;
+    std::string srcCmd;
+    if (!platform::getTopProcessesByRamSnapshot(raw, srcCmd, 5)) {
+        return {false, "Unable to read memory-sorted process list on this platform.", srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Top 5 Processes by RAM** (`" << srcCmd << "`):\n```text\n" << trim(raw) << "\n```";
+    return {true, out.str(), srcCmd, ""};
+}
+
+LocalQueryResult handleGpuInfo() {
+    auto snap = platform::getGpuSnapshot();
+    const std::string cmd = snap.sourceCmd.empty()
+        ? "nvidia-smi | /sys/class/drm+lspci | system_profiler | DXGI"
+        : snap.sourceCmd;
+    if (!snap.supported || snap.gpus.empty()) {
+        return {true, "**GPU / VRAM Info:** " + (snap.note.empty() ? "No GPU details available." : snap.note), cmd, ""};
+    }
+    std::ostringstream out;
+    out << "**GPU / VRAM Information:**\n";
+    for (size_t i = 0; i < snap.gpus.size(); ++i) {
+        const auto& g = snap.gpus[i];
+        out << "- **GPU " << i << ":** `" << g.name << "`";
+        if (g.hasVramTotal) {
+            out << " — VRAM: `" << formatBytesHuman(g.vramTotalBytes) << "`";
+            if (g.hasVramUsed) out << " (used: `" << formatBytesHuman(g.vramUsedBytes) << "`)";
+        }
+        if (!g.driverVersion.empty()) out << " · Driver/Info: `" << g.driverVersion << "`";
+        if (g.hasTempC) out << " · Temp: `" << g.tempC << " °C`";
+        out << "\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleAllDisks() {
+    auto disks = platform::getAllDisksSnapshot();
+    const std::string cmd = "Native OS API: /proc/mounts | getmntinfo | GetLogicalDriveStringsW + filesystem::space";
+    if (disks.empty()) {
+        return {false, "No mounted drives detected.", cmd, ""};
+    }
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << "**Mounted Drives:**\n";
+    for (const auto& d : disks) {
+        const double pct = d.totalBytes > 0
+            ? (static_cast<double>(d.usedBytes) * 100.0 / static_cast<double>(d.totalBytes))
+            : 0.0;
+        out << "- **`" << d.path << "`:** `" << formatBytesHuman(d.usedBytes) << "` / `"
+            << formatBytesHuman(d.totalBytes) << "` (" << pct << "% used, `"
+            << formatBytesHuman(d.availableBytes) << "` free)\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleHostUserInfo() {
+    auto snap = platform::getHostUserSnapshot();
+    const std::string cmd = "Native OS API: gethostname/GetComputerNameA + environment";
+    std::ostringstream out;
+    out << "**Host & User Info:**\n"
+        << "- **Hostname:** `" << snap.hostname << "`\n"
+        << "- **User:** `" << snap.username << "`";
+    if (!snap.shell.empty()) out << "\n- **Shell:** `" << snap.shell << "`";
+    if (!snap.desktop.empty()) out << "\n- **Desktop:** `" << snap.desktop << "`";
+    if (!snap.term.empty()) out << "\n- **TERM:** `" << snap.term << "`";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handlePcHealth() {
+    const auto mem = platform::getMemorySnapshot();
+    const auto cpu = platform::getCpuSnapshot();
+    const auto disk = platform::getDiskSnapshot();
+    const auto batt = platform::getBatterySnapshot();
+    const auto temps = platform::getTemperatureSnapshot();
+    const std::string cmd = "Native OS API: aggregated RAM/CPU/disk/battery/temp health snapshot";
+
+    auto statusTag = [](bool warn, bool crit) -> const char* {
+        if (crit) return "CRIT";
+        if (warn) return "WARN";
+        return "OK";
+    };
+
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << "**PC Health Check:**\n";
+    if (mem.ok && mem.totalBytes > 0) {
+        const double pct = static_cast<double>(mem.usedBytes) * 100.0 / static_cast<double>(mem.totalBytes);
+        out << "- **[" << statusTag(pct >= 80.0, pct >= 92.0) << "] RAM:** `"
+            << formatBytesHuman(mem.usedBytes) << "` / `" << formatBytesHuman(mem.totalBytes) << "` (" << pct << "%)\n";
+    }
+    if (disk.ok && disk.totalBytes > 0) {
+        const double pct = static_cast<double>(disk.usedBytes) * 100.0 / static_cast<double>(disk.totalBytes);
+        out << "- **[" << statusTag(pct >= 85.0, pct >= 95.0) << "] Disk (`" << disk.path << "`):** `"
+            << formatBytesHuman(disk.availableBytes) << "` free (" << pct << "% used)\n";
+    }
+    if (cpu.ok && cpu.hasLoadAvg && cpu.logicalCores > 0) {
+        const double ratio = cpu.load1 / static_cast<double>(cpu.logicalCores);
+        out << "- **[" << statusTag(ratio >= 1.0, ratio >= 2.0) << "] CPU Load (1m):** `"
+            << cpu.load1 << "` across `" << cpu.logicalCores << "` cores\n";
+    }
+    if (temps.supported && !temps.readings.empty()) {
+        double maxC = temps.readings[0].celsius;
+        for (const auto& r : temps.readings) maxC = std::max(maxC, r.celsius);
+        out << "- **[" << statusTag(maxC >= 75.0, maxC >= 90.0) << "] Peak Temp:** `" << maxC << " °C`\n";
+    }
+    if (batt.supported) {
+        out << "- **[" << statusTag(!batt.charging && batt.percent <= 20, !batt.charging && batt.percent <= 10)
+            << "] Battery:** `" << batt.percent << "%` (" << batt.statusText << ")\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleSystemDetails(int tier) {
+    // tier: 1 = small, 2 = medium, 3 = full
+    const char* tierName = (tier >= 3) ? "Full" : (tier == 2 ? "Medium" : "Small");
+    const std::string cmd = std::string("Native OS API: aggregated ") + tierName + " system profile";
+
+    std::ostringstream out;
+    out << "## System Details (" << tierName << ")\n\n";
+    out << handleOsUptime().output << "\n\n";
+    if (tier >= 2) {
+        out << handleHostUserInfo().output << "\n\n";
+    }
+    out << handleCpuInfo().output << "\n\n";
+    out << handleRamUsage().output << "\n\n";
+    out << handleGpuInfo().output << "\n\n";
+    if (tier >= 2) {
+        out << handleAllDisks().output << "\n\n";
+        auto ips = platform::getLocalIpAddresses();
+        if (!ips.empty()) out << handleLocalIp().output << "\n\n";
+        out << handleBatteryStatus().output << "\n\n";
+        out << handleTemperatures().output << "\n\n";
+    } else {
+        out << handleDiskSpace("").output << "\n";
+    }
+    if (tier >= 3) {
+        out << handleListeningPorts().output << "\n\n";
+        out << handleTopProcesses().output << "\n\n";
+        out << handleTopRamProcesses().output << "\n\n";
+        out << handleToolVersions("").output << "\n\n";
+        auto git = handleGitSummary();
+        if (git.ok) out << git.output << "\n";
+    }
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleActiveConnections() {
+    std::string raw;
+    std::string srcCmd;
+    if (!platform::getActiveConnectionsSnapshot(raw, srcCmd)) {
+        return {false, "**Active Connections:** " + raw, srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Active Network Connections** (`" << srcCmd << "`):\n```text\n" << trim(raw) << "\n```";
+    return {true, out.str(), srcCmd, ""};
+}
+
+LocalQueryResult handleDnsServers() {
+    std::string srcCmd;
+    auto servers = platform::getDnsServersSnapshot(srcCmd);
+    if (servers.empty()) {
+        return {false, "No configured DNS servers detected.", srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Configured DNS Servers** (`" << srcCmd << "`):\n";
+    for (const auto& s : servers) out << "- `" << s << "`\n";
+    return {true, out.str(), srcCmd, out.str()};
+}
+
+LocalQueryResult handleGitLog() {
+    const std::string cmd = "argv-only: git log -10 --oneline --decorate";
+    std::string raw;
+    if (platform::executeReadOnlyArgv({"git", "log", "-10", "--oneline", "--decorate"}, raw, 2000, 16384) != 0) {
+        return {false, "**Git Log:** Not inside a git repository (or `git` unavailable).", cmd, ""};
+    }
+    return {true, "**Recent Git Commits:**\n```text\n" + trim(raw) + "\n```", cmd, ""};
+}
+
+LocalQueryResult handleGitBranches() {
+    const std::string cmd = "argv-only: git branch -a";
+    std::string raw;
+    if (platform::executeReadOnlyArgv({"git", "branch", "-a"}, raw, 2000, 16384) != 0) {
+        return {false, "**Git Branches:** Not inside a git repository (or `git` unavailable).", cmd, ""};
+    }
+    return {true, "**Git Branches:**\n```text\n" + trim(raw) + "\n```", cmd, ""};
+}
+
+bool parseIsoDateToUtcTime(std::string_view s, std::time_t& out) {
+    int y = 0, m = 0, d = 0;
+    char sep1 = 0, sep2 = 0;
+    std::istringstream iss{std::string(trim(s))};
+    if (!(iss >> y >> sep1 >> m >> sep2 >> d) || sep1 != '-' || sep2 != '-' ||
+        m < 1 || m > 12 || d < 1 || d > 31) {
+        return false;
+    }
+    std::tm tmVal{};
+    tmVal.tm_year = y - 1900;
+    tmVal.tm_mon = m - 1;
+    tmVal.tm_mday = d;
+    tmVal.tm_hour = 12;
+#if defined(_WIN32)
+    out = _mkgmtime(&tmVal);
+#else
+    out = timegm(&tmVal);
+#endif
+    return out != static_cast<std::time_t>(-1);
+}
+
+LocalQueryResult handleDateDiff(const std::string& arg) {
+    const std::string cmd = "Native C++: UTC calendar day difference";
+    std::string lower = toLowerAscii(trim(arg));
+    size_t sepPos = lower.find(" and ");
+    size_t sepLen = 5;
+    if (sepPos == std::string::npos) {
+        sepPos = lower.find(" to ");
+        sepLen = 4;
+    }
+    if (sepPos == std::string::npos) {
+        return {false, "Example: `days between 2026-01-01 and 2026-12-31`", cmd, ""};
+    }
+    std::time_t t1 = 0, t2 = 0;
+    const std::string d1 = trim(arg.substr(0, sepPos));
+    const std::string d2 = trim(arg.substr(sepPos + sepLen));
+    if (!parseIsoDateToUtcTime(d1, t1) || !parseIsoDateToUtcTime(d2, t2)) {
+        return {false, "Use `YYYY-MM-DD` format (e.g. `days between 2026-01-01 and 2026-12-31`).", cmd, ""};
+    }
+    const long long diffDays = static_cast<long long>(std::llround(std::difftime(t2, t1) / 86400.0));
+    std::ostringstream out;
+    out << "**Date Difference:** `" << d1 << "` → `" << d2 << "` = **`" << diffDays << " day(s)`**"
+        << " (`" << std::llabs(diffDays) << "` absolute)";
+    return {true, out.str(), cmd, out.str()};
+}
+
+LocalQueryResult handleGeneratePassword(const std::string& arg) {
+    const std::string cmd = "Native C++: std::random_device entropy (length 8–128)";
+    int len = 20;
+    const std::string t = trim(arg);
+    if (!t.empty()) {
+        try {
+            len = std::stoi(t);
+        } catch (...) {
+            len = 20;
+        }
+    }
+    len = std::clamp(len, 8, 128);
+    static constexpr std::string_view kCharset =
+        "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
+    std::random_device rd;
+    std::string pw;
+    pw.reserve(static_cast<size_t>(len));
+    for (int i = 0; i < len; ++i) {
+        pw.push_back(kCharset[rd() % kCharset.size()]);
+    }
+    return {true, "**Generated Password (" + std::to_string(len) + " chars):**\n```\n" + pw + "\n```", cmd, ""};
+}
+
+LocalQueryResult handleCompareHash(const std::string& arg) {
+    const std::string cmd = "Native C++: constant-time hex hash comparison";
+    std::istringstream iss(arg);
+    std::string a, b;
+    if (!(iss >> a >> b)) {
+        return {false, "Example: `compare hash: <hash1> <hash2>`", cmd, ""};
+    }
+    a = toLowerAscii(a);
+    b = toLowerAscii(b);
+    unsigned char diff = (a.size() == b.size()) ? 0 : 1;
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    }
+    const bool match = (diff == 0);
+    return {true,
+            match ? "**Hash Comparison:** MATCH (identical)." : "**Hash Comparison:** MISMATCH (different).",
+            cmd, ""};
+}
+
 } // namespace
 
 // ─── Public Policy Helpers ────────────────────────────────────────────────────
@@ -1218,9 +1493,13 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "unix timestamp", "Native C++: <chrono> system_clock epoch", false, PathPickerKind::None, ""},
         {LocalTaskId::DaysUntilDate, "Date & Time", "Days Until Date...",
          "days until 2027-01-01", "Native C++: <chrono>/<ctime> calendar diff", true, PathPickerKind::None, ""},
+        {LocalTaskId::DateDiff, "Date & Time", "Days Between Two Dates...",
+         "days between 2026-01-01 and 2026-12-31", "Native C++: UTC calendar day difference", true, PathPickerKind::None, ""},
 
         {LocalTaskId::GenerateUuid, "Utilities", "Generate UUID v4",
          "generate uuid", "Native C++: std::random_device + mt19937_64", false, PathPickerKind::None, ""},
+        {LocalTaskId::GeneratePassword, "Utilities", "Generate Password (20 chars)",
+         "generate password 20", "Native C++: std::random_device entropy (length 8–128)", false, PathPickerKind::None, ""},
         {LocalTaskId::Calculate, "Utilities", "Calculate Expression...",
          "calc (12 + 8) * 3.5", "Native C++: safe recursive-descent math parser", true, PathPickerKind::None, ""},
         {LocalTaskId::ConvertBase, "Utilities", "Convert Base (hex/bin/dec)...",
@@ -1233,34 +1512,60 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "base64 encode: ", "Native C++: RFC 4648 Base64 encoder", true, PathPickerKind::None, ""},
         {LocalTaskId::Base64Decode, "Utilities", "Base64 Decode...",
          "base64 decode: ", "Native C++: RFC 4648 Base64 decoder", true, PathPickerKind::None, ""},
+        {LocalTaskId::UrlEncode, "Utilities", "URL Encode...",
+         "url encode: hello world", "Native C++: RFC 3986 percent-encoding", true, PathPickerKind::None, ""},
+        {LocalTaskId::UrlDecode, "Utilities", "URL Decode...",
+         "url decode: hello%20world", "Native C++: RFC 3986 percent-decoding", true, PathPickerKind::None, ""},
         {LocalTaskId::FormatJson, "Utilities", "Format / Validate JSON...",
          "format json: {\"a\":1}", "Native C++: nlohmann/json validate & pretty-print", true, PathPickerKind::None, ""},
         {LocalTaskId::Sha256Hash, "Utilities", "SHA-256 Hash...",
          "sha256: ", "Native C++: FIPS 180-4 SHA-256", true, PathPickerKind::None, ""},
+        {LocalTaskId::CompareHash, "Utilities", "Compare Two Hashes...",
+         "compare hash: ", "Native C++: constant-time hex hash comparison", true, PathPickerKind::None, ""},
 
+        {LocalTaskId::SystemDetailsSmall, "System & Hardware", "System Details (Small)",
+         "system details small", "Native OS API: aggregated Small system profile", false, PathPickerKind::None, ""},
+        {LocalTaskId::SystemDetailsMedium, "System & Hardware", "System Details (Medium)",
+         "system details medium", "Native OS API: aggregated Medium system profile", false, PathPickerKind::None, ""},
+        {LocalTaskId::SystemDetailsFull, "System & Hardware", "System Details (Full)",
+         "system details full", "Native OS API: aggregated Full system profile", false, PathPickerKind::None, ""},
+        {LocalTaskId::PcHealth, "System & Hardware", "PC Health Quick Check",
+         "pc health", "Native OS API: RAM/CPU/disk/battery/temp health snapshot", false, PathPickerKind::None, ""},
+        {LocalTaskId::GpuInfo, "System & Hardware", "GPU / VRAM Info",
+         "gpu info", "nvidia-smi | /sys/class/drm+lspci | system_profiler | DXGI", false, PathPickerKind::None, ""},
         {LocalTaskId::RamUsage, "System & Hardware", "RAM & Swap Usage",
          "ram usage", "Native OS API: /proc/meminfo | sysctl+vm_stat | GlobalMemoryStatusEx", false, PathPickerKind::None, ""},
         {LocalTaskId::CpuInfo, "System & Hardware", "CPU Model, Cores & Load",
          "cpu info", "Native OS API: /proc/cpuinfo+/proc/loadavg | sysctl | Registry+GetSystemInfo", false, PathPickerKind::None, ""},
         {LocalTaskId::DiskSpace, "System & Hardware", "Disk Space...",
          "disk space .", "Native C++: std::filesystem::space(path)", true, PathPickerKind::Directory, "disk space"},
+        {LocalTaskId::AllDisks, "System & Hardware", "All Mounted Drives",
+         "all drives", "Native OS API: /proc/mounts | getmntinfo | GetLogicalDriveStringsW", false, PathPickerKind::None, ""},
         {LocalTaskId::OsUptime, "System & Hardware", "OS, Kernel & Uptime",
          "system uptime", "Native OS API: /etc/os-release+uname+/proc/uptime | sysctl | GetTickCount64", false, PathPickerKind::None, ""},
+        {LocalTaskId::HostUserInfo, "System & Hardware", "Host, User & Environment",
+         "host info", "Native OS API: gethostname/GetComputerNameA + environment", false, PathPickerKind::None, ""},
         {LocalTaskId::BatteryStatus, "System & Hardware", "Battery Status",
          "battery status", "Native OS API: /sys/class/power_supply | pmset -g batt | GetSystemPowerStatus", false, PathPickerKind::None, ""},
         {LocalTaskId::Temperatures, "System & Hardware", "System Temperatures",
          "cpu temperature", "Native OS API: /sys/class/thermal/thermal_zone*/temp", false, PathPickerKind::None, ""},
-        {LocalTaskId::TopProcesses, "System & Hardware", "Top 5 Processes",
+        {LocalTaskId::TopProcesses, "System & Hardware", "Top 5 Processes (CPU)",
          "top processes", "argv-only: ps (POSIX) | tasklist /FO CSV /NH (Windows)", false, PathPickerKind::None, ""},
+        {LocalTaskId::TopRamProcesses, "System & Hardware", "Top 5 Processes (RAM)",
+         "top ram processes", "argv-only: ps --sort=-pmem | ps -m | tasklist", false, PathPickerKind::None, ""},
 
         {LocalTaskId::LocalIp, "Network", "Local IP Addresses",
          "local ip", "Native OS API: getifaddrs | GetAdaptersAddresses", false, PathPickerKind::None, ""},
         {LocalTaskId::DnsLookup, "Network", "DNS Lookup...",
          "dns lookup example.com", "Native OS API: getaddrinfo", true, PathPickerKind::None, ""},
+        {LocalTaskId::DnsServers, "Network", "Configured DNS Servers",
+         "dns servers", "Native OS: /etc/resolv.conf | scutil --dns | GetNetworkParams", false, PathPickerKind::None, ""},
         {LocalTaskId::OnlineCheck, "Network", "Internet Connectivity Check",
          "am i online", "Native OS TCP check: 1.1.1.1:443 / 8.8.8.8:53 (1.5s timeout)", false, PathPickerKind::None, ""},
         {LocalTaskId::ListeningPorts, "Network", "Listening TCP Ports",
          "listening ports", "argv-only: ss -tln | lsof -iTCP -sTCP:LISTEN -P -n | netstat -ano", false, PathPickerKind::None, ""},
+        {LocalTaskId::ActiveConnections, "Network", "Active Network Connections",
+         "active connections", "argv-only: ss -tun | lsof -i -P -n | netstat -an", false, PathPickerKind::None, ""},
 
         {LocalTaskId::FolderSummary, "Files & Developer", "Folder Summary...",
          "folder summary .", "Native C++: std::filesystem scan (max 5,000 entries)", true, PathPickerKind::Directory, "folder summary"},
@@ -1278,6 +1583,10 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "tool versions", "argv-only read-only: <tool> --version (allow-listed)", false, PathPickerKind::None, ""},
         {LocalTaskId::GitSummary, "Files & Developer", "Git Repository Summary",
          "git status", "argv-only: git rev-parse / status --short / log -1 --oneline", false, PathPickerKind::None, ""},
+        {LocalTaskId::GitLog, "Files & Developer", "Git Recent Commits (10)",
+         "git log", "argv-only: git log -10 --oneline --decorate", false, PathPickerKind::None, ""},
+        {LocalTaskId::GitBranches, "Files & Developer", "Git Branches",
+         "git branches", "argv-only: git branch -a", false, PathPickerKind::None, ""},
     };
     return kTasks;
 }
@@ -1605,6 +1914,18 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
         std::string arg = trim(trimmed.substr(14));
         return makeMatch(LocalTaskId::Base64Decode, MatchKind::Exact, std::move(arg));
     }
+    if (lower.starts_with("url encode:") || lower.starts_with("url encode ")) {
+        return makeMatch(LocalTaskId::UrlEncode, MatchKind::Exact, trim(trimmed.substr(11)));
+    }
+    if (lower.starts_with("url decode:") || lower.starts_with("url decode ")) {
+        return makeMatch(LocalTaskId::UrlDecode, MatchKind::Exact, trim(trimmed.substr(11)));
+    }
+    if (lower.starts_with("compare hash:") || lower.starts_with("compare hash ")) {
+        return makeMatch(LocalTaskId::CompareHash, MatchKind::Exact, trim(trimmed.substr(13)));
+    }
+    if (lower.starts_with("days between ")) {
+        return makeMatch(LocalTaskId::DateDiff, MatchKind::Exact, trim(trimmed.substr(13)));
+    }
     if (lower.starts_with("sha256:") || lower.starts_with("sha256 ")) {
         return makeMatch(LocalTaskId::Sha256Hash, MatchKind::Exact, trim(trimmed.substr(7)));
     }
@@ -1619,6 +1940,9 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     if (lower.starts_with("calc ") || lower.starts_with("calculate ") || lower.starts_with("math ")) {
         size_t sp = trimmed.find(' ');
         return makeMatch(LocalTaskId::Calculate, MatchKind::Exact, trim(trimmed.substr(sp + 1)));
+    }
+    if (lower == "dns servers" || lower == "nameservers" || lower == "configured dns servers") {
+        return makeMatch(LocalTaskId::DnsServers, MatchKind::Exact);
     }
     if (lower.starts_with("dns lookup ") || lower.starts_with("dns ") || lower.starts_with("nslookup ")) {
         const size_t sp = trimmed.rfind(' ');
@@ -1816,7 +2140,59 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     }
     if (containsWord(lower, "git summary") || containsWord(lower, "git status") ||
         containsWord(lower, "git branch") || containsWord(lower, "last git commit")) {
+        if (containsWord(lower, "git branches")) return makeMatch(LocalTaskId::GitBranches, MatchKind::Exact);
         return makeMatch(LocalTaskId::GitSummary, MatchKind::Exact);
+    }
+
+    // Phase 5: GPU/VRAM, Tiered System Details & Extras
+    if (containsWord(lower, "system details full") || containsWord(lower, "full system info") ||
+        containsWord(lower, "full specs") || containsWord(lower, "sysinfo full")) {
+        return makeMatch(LocalTaskId::SystemDetailsFull, MatchKind::Exact);
+    }
+    if (containsWord(lower, "system details medium") || containsWord(lower, "medium system info") ||
+        containsWord(lower, "sysinfo medium")) {
+        return makeMatch(LocalTaskId::SystemDetailsMedium, MatchKind::Exact);
+    }
+    if (containsWord(lower, "system details small") || containsWord(lower, "system details") ||
+        containsWord(lower, "sysinfo") || lower == "specs" || lower == "pc specs") {
+        return makeMatch(LocalTaskId::SystemDetailsSmall, MatchKind::Exact);
+    }
+    if (containsWord(lower, "gpu info") || containsWord(lower, "gpu") ||
+        containsWord(lower, "vram") || containsWord(lower, "graphics card") ||
+        containsWord(lower, "video card") || containsWord(lower, "graphics info")) {
+        return makeMatch(LocalTaskId::GpuInfo, hasMixedQuestionTail(lower) ? MatchKind::ContextOnly : MatchKind::Exact);
+    }
+    if (containsWord(lower, "all drives") || containsWord(lower, "all disks") ||
+        containsWord(lower, "mounted drives") || containsWord(lower, "mounted disks")) {
+        return makeMatch(LocalTaskId::AllDisks, MatchKind::Exact);
+    }
+    if (containsWord(lower, "top ram processes") || containsWord(lower, "top memory processes") ||
+        containsWord(lower, "highest memory processes")) {
+        return makeMatch(LocalTaskId::TopRamProcesses, MatchKind::Exact);
+    }
+    if (containsWord(lower, "host info") || containsWord(lower, "hostname") ||
+        lower == "whoami" || containsWord(lower, "who am i")) {
+        return makeMatch(LocalTaskId::HostUserInfo, MatchKind::Exact);
+    }
+    if (containsWord(lower, "pc health") || containsWord(lower, "system health")) {
+        return makeMatch(LocalTaskId::PcHealth, MatchKind::Exact);
+    }
+    if (containsWord(lower, "active connections") || containsWord(lower, "established connections")) {
+        return makeMatch(LocalTaskId::ActiveConnections, MatchKind::Exact);
+    }
+    if (containsWord(lower, "dns servers") || containsWord(lower, "nameservers")) {
+        return makeMatch(LocalTaskId::DnsServers, MatchKind::Exact);
+    }
+    if (containsWord(lower, "git log") || containsWord(lower, "recent commits")) {
+        return makeMatch(LocalTaskId::GitLog, MatchKind::Exact);
+    }
+    if (containsWord(lower, "git branches")) {
+        return makeMatch(LocalTaskId::GitBranches, MatchKind::Exact);
+    }
+    if (lower.starts_with("generate password") || lower == "password" || lower == "random password") {
+        std::string arg;
+        if (lower.starts_with("generate password ")) arg = trim(trimmed.substr(18));
+        return makeMatch(LocalTaskId::GeneratePassword, MatchKind::Exact, std::move(arg));
     }
 
     return none;
@@ -1874,8 +2250,31 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         case LocalTaskId::FileInfo:       return handleFileInfo(match.argument);
         case LocalTaskId::FileSha256:     return handleFileSha256(match.argument);
         case LocalTaskId::ToolVersions:   return handleToolVersions(match.argument);
-        case LocalTaskId::GitSummary:     return handleGitSummary();
-        case LocalTaskId::TopProcesses:   return handleTopProcesses();
+        case LocalTaskId::GitSummary:          return handleGitSummary();
+        case LocalTaskId::TopProcesses:        return handleTopProcesses();
+        case LocalTaskId::TopRamProcesses:     return handleTopRamProcesses();
+        case LocalTaskId::GpuInfo:             return handleGpuInfo();
+        case LocalTaskId::SystemDetailsSmall:  return handleSystemDetails(1);
+        case LocalTaskId::SystemDetailsMedium: return handleSystemDetails(2);
+        case LocalTaskId::SystemDetailsFull:   return handleSystemDetails(3);
+        case LocalTaskId::AllDisks:            return handleAllDisks();
+        case LocalTaskId::HostUserInfo:        return handleHostUserInfo();
+        case LocalTaskId::PcHealth:            return handlePcHealth();
+        case LocalTaskId::ActiveConnections:   return handleActiveConnections();
+        case LocalTaskId::DnsServers:          return handleDnsServers();
+        case LocalTaskId::GitLog:              return handleGitLog();
+        case LocalTaskId::GitBranches:         return handleGitBranches();
+        case LocalTaskId::DateDiff:            return handleDateDiff(match.argument);
+        case LocalTaskId::UrlEncode: {
+            std::string enc = utils::urlEncode(match.argument);
+            return {true, "**URL Encoded:**\n```\n" + enc + "\n```", "Native C++: RFC 3986 percent-encoding", enc};
+        }
+        case LocalTaskId::UrlDecode: {
+            std::string dec = utils::urlDecode(match.argument);
+            return {true, "**URL Decoded:**\n```\n" + dec + "\n```", "Native C++: RFC 3986 percent-decoding", dec};
+        }
+        case LocalTaskId::GeneratePassword:    return handleGeneratePassword(match.argument);
+        case LocalTaskId::CompareHash:         return handleCompareHash(match.argument);
         default:
             return {false, "Local task is not implemented in this phase.", "", ""};
     }

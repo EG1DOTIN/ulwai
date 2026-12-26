@@ -48,6 +48,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <dxgi.h>
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -68,6 +69,8 @@
 #include <fcntl.h>
 #endif
 #if defined(__APPLE__)
+#include <sys/mount.h>
+#include <sys/param.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <mach/mach.h>
@@ -1329,6 +1332,460 @@ bool getTopProcessesSnapshot(std::string& output, std::string& sourceCmd, size_t
     }
     return false;
 #endif
+}
+
+bool getTopProcessesByRamSnapshot(std::string& output, std::string& sourceCmd, size_t limit) {
+    output.clear();
+    if (limit == 0) limit = 5;
+#if defined(_WIN32)
+    sourceCmd = "tasklist /FO CSV /NH (sorted by memory)";
+    std::string raw;
+    if (executeReadOnlyArgv({"tasklist", "/FO", "CSV", "/NH"}, raw, 3000, 65536) == 0 && !raw.empty()) {
+        struct ProcRow { uint64_t kb{0}; std::string line; };
+        std::vector<ProcRow> rows;
+        std::istringstream iss(raw);
+        std::string line;
+        while (std::getline(iss, line)) {
+            line = trimAsciiLocal(line);
+            if (line.empty()) continue;
+            // Last quoted CSV column is memory usage e.g. "123,456 K"
+            uint64_t kb = 0;
+            const auto lastQuote = line.rfind('"');
+            if (lastQuote != std::string::npos && lastQuote > 0) {
+                const auto prevQuote = line.rfind('"', lastQuote - 1);
+                if (prevQuote != std::string::npos) {
+                    std::string memCol = line.substr(prevQuote + 1, lastQuote - prevQuote - 1);
+                    std::string digits;
+                    for (char ch : memCol) {
+                        if (ch >= '0' && ch <= '9') digits.push_back(ch);
+                    }
+                    if (!digits.empty()) {
+                        try { kb = std::stoull(digits); } catch (...) { kb = 0; }
+                    }
+                }
+            }
+            rows.push_back({kb, line});
+        }
+        std::sort(rows.begin(), rows.end(), [](const ProcRow& a, const ProcRow& b) { return a.kb > b.kb; });
+        if (rows.size() > limit) rows.resize(limit);
+        std::ostringstream out;
+        for (const auto& r : rows) out << r.line << "\n";
+        output = out.str();
+        return !output.empty();
+    }
+    return false;
+#elif defined(__APPLE__)
+    sourceCmd = "ps -Ao pid,comm,pmem,pcpu -m";
+    std::string raw;
+    if (executeReadOnlyArgv({"ps", "-Ao", "pid,comm,pmem,pcpu", "-m"}, raw, 3000, 32768) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        std::ostringstream out;
+        size_t lines = 0;
+        while (std::getline(iss, line) && lines <= limit) {
+            out << line << "\n";
+            ++lines;
+        }
+        output = out.str();
+        return true;
+    }
+    return false;
+#else
+    sourceCmd = "ps -eo pid,comm,pmem,pcpu --sort=-pmem";
+    std::string raw;
+    if (executeReadOnlyArgv({"ps", "-eo", "pid,comm,pmem,pcpu", "--sort=-pmem"}, raw, 3000, 32768) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        std::ostringstream out;
+        size_t lines = 0;
+        while (std::getline(iss, line) && lines <= limit) {
+            out << line << "\n";
+            ++lines;
+        }
+        output = out.str();
+        return true;
+    }
+    return false;
+#endif
+}
+
+GpuSnapshot getGpuSnapshot() {
+    GpuSnapshot snap;
+
+    // 1. Try NVIDIA SMI first on all platforms (exact VRAM, driver, temp)
+    std::string nvsmiOut;
+#if defined(_WIN32)
+    const bool hasNvSmi = (executeReadOnlyArgv(
+        {"nvidia-smi",
+         "--query-gpu=name,memory.total,memory.used,memory.free,driver_version,temperature.gpu",
+         "--format=csv,noheader,nounits"},
+        nvsmiOut, 2000, 16384) == 0);
+#else
+    const bool hasNvSmi = findExecutableInPath("nvidia-smi") &&
+        (executeReadOnlyArgv(
+            {"nvidia-smi",
+             "--query-gpu=name,memory.total,memory.used,memory.free,driver_version,temperature.gpu",
+             "--format=csv,noheader,nounits"},
+            nvsmiOut, 2000, 16384) == 0);
+#endif
+    if (hasNvSmi && !trimAsciiLocal(nvsmiOut).empty()) {
+        snap.sourceCmd = "nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free,driver_version,temperature.gpu --format=csv,noheader,nounits";
+        std::istringstream iss(nvsmiOut);
+        std::string line;
+        while (std::getline(iss, line)) {
+            line = trimAsciiLocal(line);
+            if (line.empty()) continue;
+            std::vector<std::string> cols;
+            std::istringstream ls(line);
+            std::string col;
+            while (std::getline(ls, col, ',')) cols.push_back(trimAsciiLocal(col));
+            if (cols.empty()) continue;
+            GpuEntry e;
+            e.name = cols[0];
+            auto parseMb = [](const std::string& s, bool& has, uint64_t& outBytes) {
+                try {
+                    const uint64_t mb = std::stoull(s);
+                    has = true;
+                    outBytes = mb * 1024ULL * 1024ULL;
+                } catch (...) {}
+            };
+            if (cols.size() > 1) parseMb(cols[1], e.hasVramTotal, e.vramTotalBytes);
+            if (cols.size() > 2) parseMb(cols[2], e.hasVramUsed, e.vramUsedBytes);
+            if (cols.size() > 3) parseMb(cols[3], e.hasVramFree, e.vramFreeBytes);
+            if (cols.size() > 4 && cols[4] != "[N/A]") e.driverVersion = cols[4];
+            if (cols.size() > 5) {
+                try { e.tempC = std::stoi(cols[5]); e.hasTempC = true; } catch (...) {}
+            }
+            snap.gpus.push_back(std::move(e));
+        }
+        if (!snap.gpus.empty()) {
+            snap.supported = true;
+            return snap;
+        }
+    }
+
+#if defined(_WIN32)
+    snap.sourceCmd = "Native DXGI: CreateDXGIFactory1 / EnumAdapters1";
+    IDXGIFactory1* factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory) {
+        IDXGIAdapter1* adapter = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_ADAPTER_DESC1 desc{};
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                GpuEntry e;
+                const int len = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+                if (len > 1) {
+                    e.name.resize(static_cast<size_t>(len - 1));
+                    WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, e.name.data(), len - 1, nullptr, nullptr);
+                } else {
+                    e.name = "Unknown GPU";
+                }
+                if (desc.DedicatedVideoMemory > 0) {
+                    e.hasVramTotal = true;
+                    e.vramTotalBytes = static_cast<uint64_t>(desc.DedicatedVideoMemory);
+                } else if (desc.SharedSystemMemory > 0) {
+                    e.hasVramTotal = true;
+                    e.vramTotalBytes = static_cast<uint64_t>(desc.SharedSystemMemory);
+                    e.driverVersion = "Shared system memory";
+                }
+                snap.gpus.push_back(std::move(e));
+            }
+            adapter->Release();
+        }
+        factory->Release();
+        if (!snap.gpus.empty()) {
+            snap.supported = true;
+            return snap;
+        }
+    }
+    snap.note = "No hardware GPU adapters reported by DXGI.";
+#elif defined(__APPLE__)
+    snap.sourceCmd = "system_profiler SPDisplaysDataType";
+    std::string raw;
+    if (executeReadOnlyArgv({"system_profiler", "SPDisplaysDataType"}, raw, 3000, 32768) == 0 && !raw.empty()) {
+        std::istringstream iss(raw);
+        std::string line;
+        GpuEntry current;
+        bool inEntry = false;
+        while (std::getline(iss, line)) {
+            const std::string t = trimAsciiLocal(line);
+            if (t.starts_with("Chipset Model:")) {
+                if (inEntry) snap.gpus.push_back(std::move(current));
+                current = GpuEntry{};
+                current.name = trimAsciiLocal(t.substr(14));
+                inEntry = true;
+            } else if (inEntry && (t.starts_with("VRAM (Total):") || t.starts_with("VRAM (Dynamic, Max):"))) {
+                const auto colon = t.find(':');
+                if (colon != std::string::npos) {
+                    current.driverVersion = trimAsciiLocal(t.substr(colon + 1));
+                }
+            }
+        }
+        if (inEntry) snap.gpus.push_back(std::move(current));
+        if (!snap.gpus.empty()) {
+            snap.supported = true;
+            return snap;
+        }
+    }
+    snap.note = "Could not query GPU info via system_profiler.";
+#else
+    snap.sourceCmd = "Native Linux: /sys/class/drm + lspci";
+    std::error_code ec;
+    const std::filesystem::path drmDir("/sys/class/drm");
+    if (std::filesystem::exists(drmDir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(drmDir, ec)) {
+            const std::string name = entry.path().filename().string();
+            if (!name.starts_with("card") || name.find('-') != std::string::npos) continue;
+            const auto devDir = entry.path() / "device";
+            if (!std::filesystem::exists(devDir, ec)) continue;
+            GpuEntry g;
+            g.name = name;
+            std::ifstream uevent(devDir / "uevent");
+            std::string uline;
+            while (std::getline(uevent, uline)) {
+                if (uline.starts_with("DRIVER=")) {
+                    g.driverVersion = trimAsciiLocal(uline.substr(7));
+                } else if (uline.starts_with("PCI_SLOT_NAME=")) {
+                    g.name = trimAsciiLocal(uline.substr(14));
+                }
+            }
+            std::ifstream vramTotal(devDir / "mem_info_vram_total");
+            uint64_t vt = 0;
+            if (vramTotal >> vt && vt > 0) {
+                g.hasVramTotal = true;
+                g.vramTotalBytes = vt;
+            }
+            std::ifstream vramUsed(devDir / "mem_info_vram_used");
+            uint64_t vu = 0;
+            if (vramUsed >> vu) {
+                g.hasVramUsed = true;
+                g.vramUsedBytes = vu;
+                if (g.hasVramTotal && g.vramTotalBytes >= vu) {
+                    g.hasVramFree = true;
+                    g.vramFreeBytes = g.vramTotalBytes - vu;
+                }
+            }
+            snap.gpus.push_back(std::move(g));
+        }
+    }
+
+    // Enrich or replace generic DRM slot names using lspci if available
+    if (findExecutableInPath("lspci")) {
+        std::string pciOut;
+        if (executeReadOnlyArgv({"lspci"}, pciOut, 2000, 32768) == 0 && !pciOut.empty()) {
+            std::vector<std::string> gpuLines;
+            std::istringstream iss(pciOut);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (line.find("VGA compatible controller") != std::string::npos ||
+                    line.find("3D controller") != std::string::npos ||
+                    line.find("Display controller") != std::string::npos) {
+                    const auto pos = line.find(": ");
+                    gpuLines.push_back(trimAsciiLocal(pos == std::string::npos ? line : line.substr(pos + 2)));
+                }
+            }
+            if (!gpuLines.empty()) {
+                if (snap.gpus.empty()) {
+                    for (const auto& name : gpuLines) {
+                        GpuEntry e;
+                        e.name = name;
+                        snap.gpus.push_back(std::move(e));
+                    }
+                } else {
+                    for (size_t i = 0; i < snap.gpus.size() && i < gpuLines.size(); ++i) {
+                        snap.gpus[i].name = gpuLines[i];
+                    }
+                }
+            }
+        }
+    }
+
+    if (!snap.gpus.empty()) {
+        snap.supported = true;
+    } else {
+        snap.note = "No GPU information exposed via nvidia-smi, /sys/class/drm, or lspci.";
+    }
+#endif
+    return snap;
+}
+
+std::vector<DiskSnapshot> getAllDisksSnapshot() {
+    std::vector<DiskSnapshot> disks;
+#if defined(_WIN32)
+    DWORD needed = GetLogicalDriveStringsW(0, nullptr);
+    if (needed > 0) {
+        std::wstring buf(static_cast<size_t>(needed) + 1, L'\0');
+        DWORD got = GetLogicalDriveStringsW(needed, buf.data());
+        const wchar_t* p = buf.c_str();
+        while (got > 0 && *p != L'\0') {
+            auto snap = getDiskSnapshot(std::filesystem::path(p));
+            if (snap.ok && snap.totalBytes > 0) disks.push_back(std::move(snap));
+            p += std::wcslen(p) + 1;
+        }
+    }
+#elif defined(__APPLE__)
+    struct statfs* mounts = nullptr;
+    const int count = getmntinfo(&mounts, MNT_NOWAIT);
+    for (int i = 0; i < count; ++i) {
+        const std::string fsType = mounts[i].f_fstypename;
+        const std::string mnt = mounts[i].f_mntonname;
+        if (fsType == "devfs" || fsType == "autofs" || mnt.starts_with("/System/Volumes/VM")) continue;
+        auto snap = getDiskSnapshot(mnt);
+        if (snap.ok && snap.totalBytes > 0) {
+            bool dup = false;
+            for (const auto& d : disks) {
+                if (d.path == snap.path) { dup = true; break; }
+            }
+            if (!dup) disks.push_back(std::move(snap));
+        }
+        if (disks.size() >= 12) break;
+    }
+#else
+    std::ifstream in("/proc/mounts");
+    std::string dev, mnt, fstype;
+    std::string rest;
+    while (in >> dev >> mnt >> fstype) {
+        std::getline(in, rest);
+        if (!dev.starts_with("/dev/")) continue;
+        if (mnt.starts_with("/snap/") || fstype == "squashfs" || fstype == "tmpfs" || fstype == "devtmpfs") continue;
+        auto snap = getDiskSnapshot(mnt);
+        if (!snap.ok || snap.totalBytes == 0) continue;
+        bool dup = false;
+        for (const auto& d : disks) {
+            if (d.path == snap.path) { dup = true; break; }
+        }
+        if (!dup) disks.push_back(std::move(snap));
+        if (disks.size() >= 12) break;
+    }
+#endif
+    if (disks.empty()) {
+        auto fallback = getDiskSnapshot();
+        if (fallback.ok) disks.push_back(std::move(fallback));
+    }
+    return disks;
+}
+
+HostUserSnapshot getHostUserSnapshot() {
+    HostUserSnapshot snap;
+#if defined(_WIN32)
+    char hostBuf[256]{};
+    DWORD hostLen = sizeof(hostBuf);
+    if (GetComputerNameA(hostBuf, &hostLen)) snap.hostname = hostBuf;
+    if (const char* u = std::getenv("USERNAME"); u && *u) snap.username = u;
+    if (const char* s = std::getenv("COMSPEC"); s && *s) snap.shell = s;
+    snap.desktop = "Windows Desktop";
+#else
+    char hostBuf[256]{};
+    if (gethostname(hostBuf, sizeof(hostBuf) - 1) == 0) {
+        hostBuf[sizeof(hostBuf) - 1] = '\0';
+        snap.hostname = hostBuf;
+    }
+    if (const char* u = std::getenv("USER"); u && *u) {
+        snap.username = u;
+    } else if (struct passwd* pw = getpwuid(getuid()); pw && pw->pw_name) {
+        snap.username = pw->pw_name;
+    }
+    if (const char* s = std::getenv("SHELL"); s && *s) snap.shell = s;
+    if (const char* d = std::getenv("XDG_CURRENT_DESKTOP"); d && *d) snap.desktop = d;
+#if defined(__APPLE__)
+    if (snap.desktop.empty()) snap.desktop = "macOS Aqua";
+#endif
+    if (const char* t = std::getenv("TERM"); t && *t) snap.term = t;
+#endif
+    if (snap.hostname.empty()) snap.hostname = "unknown";
+    if (snap.username.empty()) snap.username = "unknown";
+    return snap;
+}
+
+bool getActiveConnectionsSnapshot(std::string& output, std::string& sourceCmd) {
+    output.clear();
+#if defined(_WIN32)
+    sourceCmd = "netstat -an";
+    if (executeReadOnlyArgv({"netstat", "-an"}, output, 3000, 32768) == 0 && !output.empty()) {
+        std::istringstream iss(output);
+        std::string line;
+        std::ostringstream filtered;
+        int count = 0;
+        while (std::getline(iss, line) && count < 30) {
+            if (line.find("ESTABLISHED") != std::string::npos || line.find("Proto") != std::string::npos) {
+                filtered << line << "\n";
+                ++count;
+            }
+        }
+        output = filtered.str().empty() ? output.substr(0, 2000) : filtered.str();
+        return true;
+    }
+    return false;
+#elif defined(__APPLE__)
+    sourceCmd = "lsof -i -P -n";
+    return executeReadOnlyArgv({"lsof", "-i", "-P", "-n"}, output, 3000, 32768) == 0 && !output.empty();
+#else
+    if (findExecutableInPath("ss")) {
+        sourceCmd = "ss -tun state established";
+        if (executeReadOnlyArgv({"ss", "-tun", "state", "established"}, output, 3000, 32768) == 0) {
+            if (trimAsciiLocal(output).empty()) output = "(No established connections)";
+            return true;
+        }
+    }
+    if (findExecutableInPath("lsof")) {
+        sourceCmd = "lsof -i -P -n";
+        if (executeReadOnlyArgv({"lsof", "-i", "-P", "-n"}, output, 3000, 32768) == 0) return true;
+    }
+    sourceCmd = "ss -tun | lsof -i -P -n";
+    output = "Neither `ss` nor `lsof` is available.";
+    return false;
+#endif
+}
+
+std::vector<std::string> getDnsServersSnapshot(std::string& sourceCmd) {
+    std::vector<std::string> servers;
+#if defined(_WIN32)
+    sourceCmd = "Native Win32: GetNetworkParams";
+    ULONG bufLen = sizeof(FIXED_INFO);
+    std::vector<unsigned char> buf(bufLen);
+    auto* fi = reinterpret_cast<PFIXED_INFO>(buf.data());
+    if (GetNetworkParams(fi, &bufLen) == ERROR_BUFFER_OVERFLOW) {
+        buf.resize(bufLen);
+        fi = reinterpret_cast<PFIXED_INFO>(buf.data());
+    }
+    if (GetNetworkParams(fi, &bufLen) == NO_ERROR) {
+        for (IP_ADDR_STRING* ip = &fi->DnsServerList; ip != nullptr; ip = ip->Next) {
+            std::string addr = trimAsciiLocal(ip->IpAddress.String);
+            if (!addr.empty() && addr != "0.0.0.0") servers.push_back(std::move(addr));
+        }
+    }
+#elif defined(__APPLE__)
+    sourceCmd = "scutil --dns";
+    std::string raw;
+    if (executeReadOnlyArgv({"scutil", "--dns"}, raw, 2000, 16384) == 0) {
+        std::istringstream iss(raw);
+        std::string line;
+        while (std::getline(iss, line)) {
+            const std::string t = trimAsciiLocal(line);
+            if (t.starts_with("nameserver[")) {
+                const auto colon = t.find(':');
+                if (colon != std::string::npos) {
+                    std::string ns = trimAsciiLocal(t.substr(colon + 1));
+                    bool seen = false;
+                    for (const auto& s : servers) if (s == ns) { seen = true; break; }
+                    if (!seen && !ns.empty()) servers.push_back(std::move(ns));
+                }
+            }
+        }
+    }
+#else
+    sourceCmd = "Native Linux: /etc/resolv.conf";
+    std::ifstream in("/etc/resolv.conf");
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::string t = trimAsciiLocal(line);
+        if (t.starts_with("nameserver ")) {
+            std::string ns = trimAsciiLocal(t.substr(11));
+            if (!ns.empty()) servers.push_back(std::move(ns));
+        }
+    }
+#endif
+    return servers;
 }
 
 } // namespace ulwai::platform

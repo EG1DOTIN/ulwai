@@ -1511,7 +1511,46 @@ void testLocalQuerySolver() {
         std::filesystem::remove_all(pdir, rmEc);
     }
 
-    std::cout << "[PASS] LocalQuerySolver (Phases 1–4) tests passed." << std::endl;
+    // 13. Phase 5: GPU/VRAM, tiered system details, and extra utilities
+    CHECK(ulwai::utils::urlDecode(ulwai::utils::urlEncode("hello world / c++20?")) == "hello world / c++20?");
+    CHECK(ulwai::utils::urlDecode("a+b%20c") == "a b c");
+
+    CHECK(ulwai::local::matchLocalQuery("gpu info").taskId == LocalTaskId::GpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("vram").taskId == LocalTaskId::GpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("system details small").taskId == LocalTaskId::SystemDetailsSmall);
+    CHECK(ulwai::local::matchLocalQuery("system details medium").taskId == LocalTaskId::SystemDetailsMedium);
+    CHECK(ulwai::local::matchLocalQuery("system details full").taskId == LocalTaskId::SystemDetailsFull);
+    CHECK(ulwai::local::matchLocalQuery("all drives").taskId == LocalTaskId::AllDisks);
+    CHECK(ulwai::local::matchLocalQuery("top ram processes").taskId == LocalTaskId::TopRamProcesses);
+    CHECK(ulwai::local::matchLocalQuery("host info").taskId == LocalTaskId::HostUserInfo);
+    CHECK(ulwai::local::matchLocalQuery("pc health").taskId == LocalTaskId::PcHealth);
+    CHECK(ulwai::local::matchLocalQuery("dns servers").taskId == LocalTaskId::DnsServers);
+    CHECK(ulwai::local::matchLocalQuery("git log").taskId == LocalTaskId::GitLog);
+    CHECK(ulwai::local::matchLocalQuery("git branches").taskId == LocalTaskId::GitBranches);
+    CHECK(ulwai::local::matchLocalQuery("write a script to show gpu info").kind == MatchKind::None);
+
+    auto gpuRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("gpu info"));
+    CHECK(gpuRes.ok && !gpuRes.output.empty());
+    auto sysSmall = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details small"));
+    CHECK(sysSmall.ok && sysSmall.output.find("Small") != std::string::npos);
+    auto sysMed = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details medium"));
+    CHECK(sysMed.ok && sysMed.output.find("Medium") != std::string::npos);
+    auto sysFull = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details full"));
+    CHECK(sysFull.ok && sysFull.output.find("Full") != std::string::npos);
+    auto drivesRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("all drives"));
+    CHECK(drivesRes.ok && !drivesRes.output.empty());
+    auto healthRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("pc health"));
+    CHECK(healthRes.ok && healthRes.output.find("PC Health") != std::string::npos);
+    auto dateDiffRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("days between 2026-01-01 and 2026-01-11"));
+    CHECK(dateDiffRes.ok && dateDiffRes.output.find("10 day(s)") != std::string::npos);
+    auto pwRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("generate password 24"));
+    CHECK(pwRes.ok && pwRes.output.find("24 chars") != std::string::npos);
+    auto hashEq = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("compare hash: AbC abc"));
+    CHECK(hashEq.ok && hashEq.output.find("MATCH") != std::string::npos);
+    auto hashNeq = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("compare hash: abc def"));
+    CHECK(hashNeq.ok && hashNeq.output.find("MISMATCH") != std::string::npos);
+
+    std::cout << "[PASS] LocalQuerySolver (Phases 1–5) tests passed." << std::endl;
 }
 
 int main() {

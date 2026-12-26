@@ -16,6 +16,7 @@
 namespace ulwai::utils {
 
 [[nodiscard]] std::string urlEncode(std::string_view value);
+[[nodiscard]] std::string urlDecode(std::string_view value);
 [[nodiscard]] std::string escapeHtml(std::string_view text);
 
 /**

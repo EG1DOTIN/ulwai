@@ -90,6 +90,34 @@ struct ConnectivityResult {
     std::string detail;
 };
 
+struct GpuEntry {
+    std::string name;
+    bool hasVramTotal{false};
+    uint64_t vramTotalBytes{0};
+    bool hasVramUsed{false};
+    uint64_t vramUsedBytes{0};
+    bool hasVramFree{false};
+    uint64_t vramFreeBytes{0};
+    std::string driverVersion;
+    bool hasTempC{false};
+    int tempC{0};
+};
+
+struct GpuSnapshot {
+    bool supported{false};
+    std::vector<GpuEntry> gpus;
+    std::string sourceCmd;
+    std::string note;
+};
+
+struct HostUserSnapshot {
+    std::string hostname;
+    std::string username;
+    std::string shell;
+    std::string desktop;
+    std::string term;
+};
+
 [[nodiscard]] std::filesystem::path getHomeDirectory();
 [[nodiscard]] std::filesystem::path getConfigDirectory();
 [[nodiscard]] std::filesystem::path getHistoryDirectory();
@@ -117,6 +145,12 @@ struct ConnectivityResult {
 [[nodiscard]] ConnectivityResult checkInternetConnectivity(int timeoutMs = 1500);
 [[nodiscard]] bool getListeningPortsSnapshot(std::string& output, std::string& sourceCmd);
 [[nodiscard]] bool getTopProcessesSnapshot(std::string& output, std::string& sourceCmd, size_t limit = 5);
+[[nodiscard]] bool getTopProcessesByRamSnapshot(std::string& output, std::string& sourceCmd, size_t limit = 5);
+[[nodiscard]] GpuSnapshot getGpuSnapshot();
+[[nodiscard]] std::vector<DiskSnapshot> getAllDisksSnapshot();
+[[nodiscard]] HostUserSnapshot getHostUserSnapshot();
+[[nodiscard]] bool getActiveConnectionsSnapshot(std::string& output, std::string& sourceCmd);
+[[nodiscard]] std::vector<std::string> getDnsServersSnapshot(std::string& sourceCmd);
 
 void copyToClipboard(const std::string& text);
 void openFileInDefaultEditor(const std::filesystem::path& path);
