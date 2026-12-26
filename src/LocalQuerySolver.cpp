@@ -1463,6 +1463,24 @@ LocalQueryResult handleCompareHash(const std::string& arg) {
             cmd, ""};
 }
 
+LocalQueryResult handleInstalledApps() {
+    std::string srcCmd;
+    size_t total = 0;
+    const auto apps = platform::getInstalledDesktopAppsSnapshot(srcCmd, total, 200);
+    if (apps.empty()) {
+        return {true, "**Installed Desktop Applications:** None detected in standard OS locations.", srcCmd, ""};
+    }
+    std::ostringstream out;
+    out << "**Installed Desktop Applications (" << total << " found):**\n";
+    for (const auto& name : apps) {
+        out << "- `" << name << "`\n";
+    }
+    if (total > apps.size()) {
+        out << "\n*(Showing first " << apps.size() << " of " << total << ")*";
+    }
+    return {true, out.str(), srcCmd, ""};
+}
+
 } // namespace
 
 // ─── Public Policy Helpers ────────────────────────────────────────────────────
@@ -1553,6 +1571,8 @@ const std::vector<LocalTaskSpec>& getPredefinedLocalTasks() {
          "top processes", "argv-only: ps (POSIX) | tasklist /FO CSV /NH (Windows)", false, PathPickerKind::None, ""},
         {LocalTaskId::TopRamProcesses, "System & Hardware", "Top 5 Processes (RAM)",
          "top ram processes", "argv-only: ps --sort=-pmem | ps -m | tasklist", false, PathPickerKind::None, ""},
+        {LocalTaskId::InstalledApps, "System & Hardware", "List Installed Apps",
+         "list installed desktop applications", "Native C++: XDG .desktop | /Applications | Win32 Uninstall Registry", false, PathPickerKind::None, ""},
 
         {LocalTaskId::LocalIp, "Network", "Local IP Addresses",
          "local ip", "Native OS API: getifaddrs | GetAdaptersAddresses", false, PathPickerKind::None, ""},
@@ -1602,7 +1622,6 @@ const std::vector<AiShellTaskSpec>& getAiShellTasks() {
     static const std::vector<AiShellTaskSpec> kShellTasks = {
         // 1. Apps & Desktop
         {"Apps & Desktop", "Open Installed App...", "open installed application: ", "gtk-launch / open -a / start", true, false},
-        {"Apps & Desktop", "List Installed Apps", "list installed desktop applications", "Desktop apps catalog", false, false},
         {"Apps & Desktop", "Find App / Binary Path...", "find where executable is installed: ", "which / command -v / where", true, false},
         {"Apps & Desktop", "Close App Gracefully...", "close running application gracefully: ", "pkill -TERM / osascript / taskkill", true, false},
         {"Apps & Desktop", "Open Folder in File Manager...", "open folder in file manager: ", "xdg-open / open / explorer", true, false},
@@ -2253,6 +2272,15 @@ LocalMatch matchLocalQuery(std::string_view prompt, bool bypassExact) {
     if (containsWord(lower, "git branches")) {
         return makeMatch(LocalTaskId::GitBranches, MatchKind::Exact);
     }
+    if (containsWord(lower, "list installed desktop applications") ||
+        containsWord(lower, "list installed apps") ||
+        containsWord(lower, "installed desktop apps") ||
+        containsWord(lower, "installed apps") ||
+        containsWord(lower, "installed applications") ||
+        containsWord(lower, "what apps are installed") ||
+        lower == "my apps") {
+        return makeMatch(LocalTaskId::InstalledApps, MatchKind::Exact);
+    }
     if (lower.starts_with("generate password") || lower == "password" || lower == "random password") {
         std::string arg;
         if (lower.starts_with("generate password ")) arg = trim(trimmed.substr(18));
@@ -2339,6 +2367,7 @@ LocalQueryResult executeLocalTask(const LocalMatch& match) {
         }
         case LocalTaskId::GeneratePassword:    return handleGeneratePassword(match.argument);
         case LocalTaskId::CompareHash:         return handleCompareHash(match.argument);
+        case LocalTaskId::InstalledApps:       return handleInstalledApps();
         default:
             return {false, "Local task is not implemented in this phase.", "", ""};
     }

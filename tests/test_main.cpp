@@ -1558,7 +1558,12 @@ void testLocalQuerySolver() {
         CHECK(!st.label.empty());
         CHECK(!st.templatePrompt.empty());
         CHECK(!st.hint.empty());
+        CHECK(st.label != "List Installed Apps");
     }
+    CHECK(ulwai::local::matchLocalQuery("list installed desktop applications").taskId == LocalTaskId::InstalledApps);
+    CHECK(ulwai::local::matchLocalQuery("installed apps").taskId == LocalTaskId::InstalledApps);
+    auto appsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("list installed desktop applications"));
+    CHECK(appsRes.ok && !appsRes.output.empty() && !appsRes.commandPreview.empty());
     CHECK(ulwai::utils::classifyShellCommandRisk("ls -la").risk == ulwai::utils::ShellCommandRisk::Normal);
     CHECK(ulwai::utils::classifyShellCommandRisk("sudo apt update").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
     CHECK(ulwai::utils::classifyShellCommandRisk("winget install Git.Git").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);

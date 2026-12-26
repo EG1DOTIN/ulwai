@@ -31,12 +31,15 @@
 
 #include "ulwai/Platform.hpp"
 #include <cstdlib>
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <thread>
@@ -1786,6 +1789,128 @@ std::vector<std::string> getDnsServersSnapshot(std::string& sourceCmd) {
     }
 #endif
     return servers;
+}
+
+std::vector<std::string> getInstalledDesktopAppsSnapshot(std::string& sourceCmd, size_t& outTotalCount, size_t maxDisplay) {
+    outTotalCount = 0;
+    std::vector<std::string> apps;
+    std::set<std::string> seenLower;
+
+    auto addUnique = [&](std::string name) {
+        name = trimAsciiLocal(name);
+        if (name.empty()) return;
+        std::string lower = name;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (seenLower.insert(std::move(lower)).second) {
+            apps.push_back(std::move(name));
+        }
+    };
+
+#if defined(_WIN32)
+    sourceCmd = "Native Win32 Registry: Uninstall keys (HKLM/HKCU)";
+    auto scanUninstallKey = [&](HKEY root, const wchar_t* subKey) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(root, subKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) return;
+        DWORD index = 0;
+        wchar_t nameBuf[256]{};
+        while (true) {
+            DWORD nameLen = 256;
+            if (RegEnumKeyExW(hKey, index++, nameBuf, &nameLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            HKEY hSub = nullptr;
+            if (RegOpenKeyExW(hKey, nameBuf, 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+                wchar_t valBuf[512]{};
+                DWORD valSz = sizeof(valBuf);
+                DWORD type = 0;
+                if (RegQueryValueExW(hSub, L"DisplayName", nullptr, &type, reinterpret_cast<LPBYTE>(valBuf), &valSz) == ERROR_SUCCESS &&
+                    (type == REG_SZ || type == REG_EXPAND_SZ) && valBuf[0] != L'\0') {
+                    const int len = WideCharToMultiByte(CP_UTF8, 0, valBuf, -1, nullptr, 0, nullptr, nullptr);
+                    if (len > 1) {
+                        std::string utf8(static_cast<size_t>(len - 1), '\0');
+                        WideCharToMultiByte(CP_UTF8, 0, valBuf, -1, utf8.data(), len - 1, nullptr, nullptr);
+                        addUnique(std::move(utf8));
+                    }
+                }
+                RegCloseKey(hSub);
+            }
+        }
+        RegCloseKey(hKey);
+    };
+    scanUninstallKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall");
+    scanUninstallKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall");
+    scanUninstallKey(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall");
+#elif defined(__APPLE__)
+    sourceCmd = "Native C++: /Applications, /System/Applications, ~/Applications";
+    const std::vector<std::filesystem::path> dirs = {
+        "/Applications",
+        "/System/Applications",
+        getHomeDirectory() / "Applications"
+    };
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (entry.path().extension() == ".app") {
+                addUnique(entry.path().stem().string());
+            }
+        }
+    }
+#else
+    sourceCmd = "Native C++: XDG .desktop entries (/usr/share, ~/.local/share, flatpak, snap)";
+    const std::vector<std::filesystem::path> dirs = {
+        "/usr/share/applications",
+        "/usr/local/share/applications",
+        getHomeDirectory() / ".local/share/applications",
+        "/var/lib/flatpak/exports/share/applications",
+        getHomeDirectory() / ".local/share/flatpak/exports/share/applications",
+        "/var/lib/snapd/desktop/applications"
+    };
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (entry.path().extension() != ".desktop") continue;
+            std::ifstream in(entry.path());
+            if (!in.is_open()) continue;
+            bool inDesktopEntry = false;
+            bool hidden = false;
+            bool isApp = true;
+            std::string appName;
+            std::string line;
+            while (std::getline(in, line)) {
+                const std::string t = trimAsciiLocal(line);
+                if (t.empty() || t[0] == '#') continue;
+                if (t.front() == '[') {
+                    if (inDesktopEntry) break;
+                    inDesktopEntry = (t == "[Desktop Entry]");
+                    continue;
+                }
+                if (!inDesktopEntry) continue;
+                if (t.starts_with("Name=") && appName.empty()) {
+                    appName = trimAsciiLocal(t.substr(5));
+                } else if (t == "NoDisplay=true" || t == "Hidden=true") {
+                    hidden = true;
+                } else if (t.starts_with("Type=")) {
+                    isApp = (trimAsciiLocal(t.substr(5)) == "Application");
+                }
+            }
+            if (!hidden && isApp && !appName.empty()) {
+                addUnique(std::move(appName));
+            }
+        }
+    }
+#endif
+
+    std::sort(apps.begin(), apps.end(), [](const std::string& a, const std::string& b) {
+        std::string la = a, lb = b;
+        for (char& c : la) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (char& c : lb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return la < lb;
+    });
+    outTotalCount = apps.size();
+    if (maxDisplay > 0 && apps.size() > maxDisplay) {
+        apps.resize(maxDisplay);
+    }
+    return apps;
 }
 
 } // namespace ulwai::platform

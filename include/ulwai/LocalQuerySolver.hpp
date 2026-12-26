@@ -92,7 +92,8 @@ enum class LocalTaskId {
     UrlEncode,
     UrlDecode,
     GeneratePassword,
-    CompareHash
+    CompareHash,
+    InstalledApps
 };
 
 enum class PathPickerKind {

@@ -151,6 +151,7 @@ struct HostUserSnapshot {
 [[nodiscard]] HostUserSnapshot getHostUserSnapshot();
 [[nodiscard]] bool getActiveConnectionsSnapshot(std::string& output, std::string& sourceCmd);
 [[nodiscard]] std::vector<std::string> getDnsServersSnapshot(std::string& sourceCmd);
+[[nodiscard]] std::vector<std::string> getInstalledDesktopAppsSnapshot(std::string& sourceCmd, size_t& outTotalCount, size_t maxDisplay = 200);
 
 void copyToClipboard(const std::string& text);
 void openFileInDefaultEditor(const std::filesystem::path& path);
