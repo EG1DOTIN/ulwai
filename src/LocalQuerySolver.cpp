@@ -1736,6 +1736,30 @@ const std::vector<AiPythonPromptSpec>& getAiPythonPrompts() {
         {"Dev & Utilities", "DST-Aware Timezone Converter...",
          "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: convert times accurately with daylight saving time using `zoneinfo` between timezones: ",
          "datetime + zoneinfo (DST)", PathPickerKind::None, ""},
+
+        // Automation & Cron Jobs
+        {"Automation & Cron Jobs", "Scheduled Folder Backup Script...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: create a timestamped `.zip` backup with retention count (keep last N backups, require `--apply` to write), plus header comments showing the exact Linux/macOS `crontab`, macOS `launchd`, and Windows `schtasks` schedule lines for folder: ",
+         "zipfile + retention + cron/schtasks", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: create a timestamped `.zip` backup with retention count (keep last N backups, require `--apply` to write), plus header comments showing the exact Linux/macOS `crontab`, macOS `launchd`, and Windows `schtasks` schedule lines for folder:"},
+        {"Automation & Cron Jobs", "Old Temp / Log Cleanup Scheduler...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: list files older than N days (default 30) and total reclaimable bytes, deleting ONLY when `--apply` is explicitly passed, plus header comments with `crontab` / `schtasks` lines for folder: ",
+         "pathlib age cleanup (dry-run first)", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: list files older than N days (default 30) and total reclaimable bytes, deleting ONLY when `--apply` is explicitly passed, plus header comments with `crontab` / `schtasks` lines for folder:"},
+        {"Automation & Cron Jobs", "Website / API Health Monitor...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: check HTTP status code and latency with a short timeout using `urllib.request`, append one timestamped line to a log file (or stdout in dry-run), and include header comments showing `crontab` (every 5 min) / `schtasks` lines for URL(s): ",
+         "urllib.request uptime check + cron", PathPickerKind::None, ""},
+        {"Automation & Cron Jobs", "Daily Folder / Log Digest...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: summarize files added/modified in the last 24 hours (count, sizes, top extensions, any ERROR lines in logs) as a clean daily digest, plus `crontab` / `schtasks` daily schedule comments for folder: ",
+         "24h summary digest + cron", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: summarize files added/modified in the last 24 hours (count, sizes, top extensions, any ERROR lines in logs) as a clean daily digest, plus `crontab` / `schtasks` daily schedule comments for folder:"},
+        {"Automation & Cron Jobs", "File Watcher / Auto-Organizer...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: sort files by extension into subfolders (print a dry-run move table by default, move ONLY with `--apply`, optional `--watch` polling loop with `time.sleep` — no `watchdog`), plus `crontab` / `schtasks` comments for folder: ",
+         "pathlib organizer (no watchdog)", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: sort files by extension into subfolders (print a dry-run move table by default, move ONLY with `--apply`, optional `--watch` polling loop with `time.sleep` — no `watchdog`), plus `crontab` / `schtasks` comments for folder:"},
+        {"Automation & Cron Jobs", "Cron Expression & Schedule Builder...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: explain the matching 5-field cron expression, print the next 5 scheduled run timestamps, and show ready-to-paste Linux/macOS `crontab -e`, macOS `launchd`, and Windows `schtasks` lines (do NOT install automatically) for schedule: ",
+         "Cron + launchd + schtasks guide", PathPickerKind::None, "", PromptTargetMode::Chat},
     };
     return kPyPrompts;
 }

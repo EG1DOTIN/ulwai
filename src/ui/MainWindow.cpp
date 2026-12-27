@@ -1357,7 +1357,9 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         QMenu* parentPy = pySub ? pySub : &menu;
 
         const auto targetMode = py.targetMode;
-        auto fillPythonPrompt = [this, targetMode](const QString& text) {
+        const QString modeTag = (targetMode == local::PromptTargetMode::Code) ? "  [Code]" : "";
+        const QString modeLabel = (targetMode == local::PromptTargetMode::Code) ? "Code Mode" : "Chat Mode";
+        auto fillPythonPrompt = [this, targetMode, modeLabel](const QString& text) {
             selectPromptMode(targetMode);
             if (promptInput_) {
                 promptInput_->setPlainText(text);
@@ -1367,15 +1369,14 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
                 cursor.movePosition(QTextCursor::End);
                 promptInput_->setTextCursor(cursor);
             }
-            const QString modeLabel = (targetMode == local::PromptTargetMode::Code) ? "Code Mode" : "Chat Mode";
-            statusBar()->showMessage(modeLabel + " selected — edit details if needed and press Enter to generate stdlib Python 3 script.", 4500);
+            statusBar()->showMessage(modeLabel + " selected — edit details if needed and press Enter to generate stdlib Python 3 output.", 4500);
         };
 
         if (py.pickerKind != local::PathPickerKind::None) {
-            QMenu* pathSub = parentPy->addMenu(title + "  [Code]");
+            QMenu* pathSub = parentPy->addMenu(title + modeTag);
             pathSub->setStyleSheet(menu.styleSheet());
             QAction* typeAct = pathSub->addAction("Insert Prompt Template...");
-            typeAct->setToolTip(hint + " — switches to Code Mode (stdlib-only Python 3 script)");
+            typeAct->setToolTip(hint + " — switches to " + modeLabel + " (stdlib-only Python 3)");
             connect(typeAct, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
 
             const bool pickDir = (py.pickerKind == local::PathPickerKind::Directory);
@@ -1389,8 +1390,8 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
                 fillPythonPrompt(QString("%1 \"%2\"").arg(prefix, chosen));
             });
         } else {
-            QAction* act = parentPy->addAction(title + "  [Code]");
-            act->setToolTip(hint + " — switches to Code Mode (stdlib-only Python 3 script)");
+            QAction* act = parentPy->addAction(title + modeTag);
+            act->setToolTip(hint + " — switches to " + modeLabel + " (stdlib-only Python 3)");
             connect(act, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
         }
     }

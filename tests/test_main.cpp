@@ -1588,9 +1588,11 @@ void testLocalQuerySolver() {
     CHECK(ulwai::utils::isInteractiveShellCommand("brew upgrade"));
     CHECK(ulwai::utils::isInteractiveShellCommand("doas pacman -Syu"));
 
-    // 15. AI Python Prompts (stdlib-only quick prompts)
+    // 15. AI Python Prompts (stdlib-only quick prompts, including Automation & Cron Jobs)
     const auto& pyPrompts = ulwai::local::getAiPythonPrompts();
-    CHECK(pyPrompts.size() == 12);
+    CHECK(pyPrompts.size() == 18);
+    size_t pyCodeCount = 0;
+    size_t pyChatCount = 0;
     for (const auto& py : pyPrompts) {
         CHECK(!py.category.empty());
         CHECK(!py.label.empty());
@@ -1601,7 +1603,11 @@ void testLocalQuerySolver() {
         if (py.pickerKind != ulwai::local::PathPickerKind::None) {
             CHECK(!py.promptPrefix.empty());
         }
+        if (py.targetMode == ulwai::local::PromptTargetMode::Code) ++pyCodeCount;
+        if (py.targetMode == ulwai::local::PromptTargetMode::Chat) ++pyChatCount;
     }
+    CHECK(pyCodeCount == 17);
+    CHECK(pyChatCount == 1);
 
     // 16. Ready-Made AI Prompt Library (62 curated prompts + 12 Python = 74 total, with target modes)
     const auto& readyPrompts = ulwai::local::getReadyMadeAiPrompts();
@@ -1619,11 +1625,8 @@ void testLocalQuerySolver() {
     }
     CHECK(codeModeCount >= 2);
     CHECK(shellModeCount >= 2);
-    for (const auto& py : pyPrompts) {
-        CHECK(py.targetMode == ulwai::local::PromptTargetMode::Code);
-    }
 
-    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 74 Ready-Made Prompts tests passed." << std::endl;
+    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 80 Ready-Made Prompts tests passed." << std::endl;
 }
 
 int main() {
