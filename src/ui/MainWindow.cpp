@@ -1158,6 +1158,36 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         }
     }
 
+    menu.addSeparator();
+    QAction* libHdr = menu.addAction("Ready-Made AI Prompts (60)");
+    libHdr->setEnabled(false);
+
+    std::string_view lastLibCat;
+    QMenu* libSub = nullptr;
+    for (const auto& rp : local::getReadyMadeAiPrompts()) {
+        if (rp.category != lastLibCat) {
+            lastLibCat = rp.category;
+            libSub = menu.addMenu(QString::fromUtf8(rp.category.data(), static_cast<int>(rp.category.size())));
+            libSub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(rp.label.data(), static_cast<int>(rp.label.size()));
+        const QString tmpl = QString::fromUtf8(rp.templatePrompt.data(), static_cast<int>(rp.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(rp.hint.data(), static_cast<int>(rp.hint.size()));
+        QAction* act = (libSub ? libSub : &menu)->addAction(title);
+        act->setToolTip(hint + " — inserts prompt in Chat Mode for you to customize");
+        connect(act, &QAction::triggered, this, [this, tmpl]() {
+            if (modeChatRadio_) modeChatRadio_->setChecked(true);
+            if (promptInput_) {
+                promptInput_->setPlainText(tmpl);
+                promptInput_->setFocus();
+                QTextCursor cursor = promptInput_->textCursor();
+                cursor.movePosition(QTextCursor::End);
+                promptInput_->setTextCursor(cursor);
+            }
+            statusBar()->showMessage("Prompt inserted in Chat Mode — add your details/text and press Enter.", 4500);
+        });
+    }
+
     if (anchor) {
         menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));
     } else {

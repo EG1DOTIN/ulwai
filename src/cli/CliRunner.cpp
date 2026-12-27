@@ -475,6 +475,15 @@ int CliRunner::runInteractive() {
                 }
                 std::cout << "    • " << py.label << "  \033[2m(" << py.hint << ")\033[0m\n";
             }
+            std::cout << "\n\033[1;34mReady-Made AI Prompts (" << local::getReadyMadeAiPrompts().size() << " — Chat Mode templates):\033[0m\n";
+            lastCat = {};
+            for (const auto& rp : local::getReadyMadeAiPrompts()) {
+                if (rp.category != lastCat) {
+                    lastCat = rp.category;
+                    std::cout << "\n  \033[1m" << rp.category << "\033[0m\n";
+                }
+                std::cout << "    • " << rp.label << "  \033[2m(" << rp.hint << ")\033[0m\n";
+            }
             std::cout << "\n";
             continue;
         }

@@ -1603,7 +1603,18 @@ void testLocalQuerySolver() {
         }
     }
 
-    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & AI Python Prompts tests passed." << std::endl;
+    // 16. Ready-Made AI Prompt Library (60 curated prompts + 12 Python = 72 total)
+    const auto& readyPrompts = ulwai::local::getReadyMadeAiPrompts();
+    CHECK(readyPrompts.size() >= 60);
+    CHECK(readyPrompts.size() + pyPrompts.size() >= 70);
+    for (const auto& rp : readyPrompts) {
+        CHECK(!rp.category.empty());
+        CHECK(!rp.label.empty());
+        CHECK(!rp.templatePrompt.empty());
+        CHECK(!rp.hint.empty());
+    }
+
+    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 72 Ready-Made Prompts tests passed." << std::endl;
 }
 
 int main() {

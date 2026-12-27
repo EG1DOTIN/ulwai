@@ -162,6 +162,19 @@ struct AiPythonPromptSpec {
  */
 [[nodiscard]] const std::vector<AiPythonPromptSpec>& getAiPythonPrompts();
 
+struct AiPromptSpec {
+    std::string_view category;
+    std::string_view label;
+    std::string_view templatePrompt;
+    std::string_view hint;
+};
+
+/**
+ * @brief Returns curated ready-made AI prompts for daily routines, engineering, life, and
+ *        hard-to-write reasoning tasks (always inserted into Chat Mode for user editing).
+ */
+[[nodiscard]] const std::vector<AiPromptSpec>& getReadyMadeAiPrompts();
+
 /**
  * @brief Finds a task spec by ID (returns nullptr if not found).
  */
