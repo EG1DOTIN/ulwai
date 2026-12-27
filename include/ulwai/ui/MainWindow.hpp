@@ -35,6 +35,27 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 };
 
+class PromptResizeHandle : public QWidget {
+    Q_OBJECT
+public:
+    explicit PromptResizeHandle(QWidget* parent = nullptr);
+signals:
+    void draggedBy(int deltaY);
+    void toggleExpandRequested();
+protected:
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+private:
+    bool dragging_{false};
+    bool hovered_{false};
+    int lastGlobalY_{0};
+};
+
 class AiWorker : public QThread {
     Q_OBJECT
 public:
@@ -138,6 +159,8 @@ private:
     SessionSidebar* sidebar_{nullptr};
     ChatBubbleView* chatView_{nullptr};
     PromptInputEdit* promptInput_{nullptr};
+    PromptResizeHandle* promptResizeHandle_{nullptr};
+    QPushButton* expandPromptBtn_{nullptr};
     QPushButton* sendBtn_{nullptr};
     QPushButton* stopBtn_{nullptr};
     QComboBox* engineSelector_{nullptr};
@@ -189,9 +212,15 @@ private:
     bool activeShellTruncated_{false};
     QTimer* shellFlushTimer_{nullptr};
     bool shellOutputDirty_{false};
+    int promptInputCustomHeight_{0};
+    bool promptInputExpanded_{false};
 
     void stopActiveShellProcess();
     void flushShellOutputLive();
+    void setPromptInputHeight(int desiredHeight);
+    void togglePromptExpanded();
+    void autoFitPromptForText();
+    void selectPromptMode(local::PromptTargetMode mode);
     void submitPromptInternal(const QString& promptText, AssistantMode mode, const QString& webQueryOverride = QString());
 
     void setupUi();

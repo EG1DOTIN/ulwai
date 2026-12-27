@@ -1603,18 +1603,27 @@ void testLocalQuerySolver() {
         }
     }
 
-    // 16. Ready-Made AI Prompt Library (60 curated prompts + 12 Python = 72 total)
+    // 16. Ready-Made AI Prompt Library (62 curated prompts + 12 Python = 74 total, with target modes)
     const auto& readyPrompts = ulwai::local::getReadyMadeAiPrompts();
     CHECK(readyPrompts.size() >= 60);
     CHECK(readyPrompts.size() + pyPrompts.size() >= 70);
+    size_t codeModeCount = 0;
+    size_t shellModeCount = 0;
     for (const auto& rp : readyPrompts) {
         CHECK(!rp.category.empty());
         CHECK(!rp.label.empty());
         CHECK(!rp.templatePrompt.empty());
         CHECK(!rp.hint.empty());
+        if (rp.targetMode == ulwai::local::PromptTargetMode::Code) ++codeModeCount;
+        if (rp.targetMode == ulwai::local::PromptTargetMode::Shell) ++shellModeCount;
+    }
+    CHECK(codeModeCount >= 2);
+    CHECK(shellModeCount >= 2);
+    for (const auto& py : pyPrompts) {
+        CHECK(py.targetMode == ulwai::local::PromptTargetMode::Code);
     }
 
-    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 72 Ready-Made Prompts tests passed." << std::endl;
+    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 74 Ready-Made Prompts tests passed." << std::endl;
 }
 
 int main() {

@@ -1783,7 +1783,7 @@ const std::vector<AiPromptSpec>& getReadyMadeAiPrompts() {
          "Behavior-preserving cleanup"},
         {"Coding & Engineering", "Write Edge-Case Unit Tests",
          "Write comprehensive unit tests for the function/module below using [FRAMEWORK]. Focus on boundary values, empty/null inputs, malformed data, error paths, concurrency/ordering if relevant, and regression traps. Avoid trivial duplicate tests. Code:\n",
-         "Boundaries, errors & regressions"},
+         "Boundaries, errors & regressions", PromptTargetMode::Code},
         {"Coding & Engineering", "Performance & Memory Audit",
          "Audit the code below for CPU, allocation, I/O, and cache/memory efficiency. Estimate time and space complexity, pinpoint the top 3 bottlenecks (in order of real-world impact), and propose concrete optimizations with tradeoffs. Code:\n",
          "Complexity + alloc + bottleneck audit"},
@@ -1792,7 +1792,10 @@ const std::vector<AiPromptSpec>& getReadyMadeAiPrompts() {
          "Structured tradeoff matrix"},
         {"Coding & Engineering", "Write Clean Docs / README",
          "Write crisp, practical documentation for the code/tool below: Purpose, Quick Start (copy-pasteable), API/CLI Reference, Common Pitfalls, and a Minimal Example. Keep it concise and avoid marketing fluff. Source:\n",
-         "Practical README/API docs"},
+         "Practical README/API docs", PromptTargetMode::Chat},
+        {"Coding & Engineering", "Exact One-Line Shell Command",
+         "Return the exact single-line shell command for my OS to accomplish: ",
+         "Single-line command (Shell Mode)", PromptTargetMode::Shell},
 
         // 3. Architecture & DevOps (7)
         {"Architecture & DevOps", "System Design Critique",
@@ -1815,7 +1818,10 @@ const std::vector<AiPromptSpec>& getReadyMadeAiPrompts() {
          "Indexes, locks & query plans"},
         {"Architecture & DevOps", "Regex Builder + Test Cases",
          "Build a safe, readable regular expression for the requirement below (avoid catastrophic backtracking/ReDoS). Specify the flavor ([PCRE/ECMAScript/Python]), explain each token, and provide 5 matching + 5 non-matching edge-case test strings. Requirement:\n",
-         "ReDoS-safe regex + test cases"},
+         "ReDoS-safe regex + test cases", PromptTargetMode::Chat},
+        {"Architecture & DevOps", "Git Command Helper",
+         "Return the exact single-line git command (safe, prefer non-destructive flags) to: ",
+         "Single-line git command (Shell Mode)", PromptTargetMode::Shell},
 
         // 4. Learning & Deep Research (8)
         {"Learning & Deep Research", "Explain at 3 Depth Levels",
@@ -1936,7 +1942,7 @@ const std::vector<AiPromptSpec>& getReadyMadeAiPrompts() {
          "Skip clichés → testable bets"},
         {"Extraordinary & Meta-Prompts", "Concept → Pseudocode",
          "Explain [SYSTEM/PROCESS/CONCEPT] by translating it into crisp, readable pseudocode (with edge cases, loops, failure branches, and state invariants) plus a brief walkthrough of the trickiest line.\n",
-         "Model anything as logic"},
+         "Model anything as logic", PromptTargetMode::Code},
     };
     return kPrompts;
 }

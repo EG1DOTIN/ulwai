@@ -51,6 +51,8 @@
 #include <QUrl>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMouseEvent>
+#include <QPaintEvent>
 #include <QStatusBar>
 #include <QTimer>
 #include <QKeyEvent>
@@ -97,6 +99,85 @@ void PromptInputEdit::keyPressEvent(QKeyEvent* event) {
     } else {
         QTextEdit::keyPressEvent(event);
     }
+}
+
+// ─── PromptResizeHandle ───────────────────────────────────────────────────────
+PromptResizeHandle::PromptResizeHandle(QWidget* parent) : QWidget(parent) {
+    setFixedHeight(8);
+    setCursor(Qt::SizeVerCursor);
+    setToolTip("Drag up/down to resize prompt input (double-click to expand/collapse)");
+    setAccessibleName("Resize Prompt Input");
+}
+
+void PromptResizeHandle::enterEvent(QEnterEvent* event) {
+    hovered_ = true;
+    update();
+    QWidget::enterEvent(event);
+}
+
+void PromptResizeHandle::leaveEvent(QEvent* event) {
+    hovered_ = false;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+void PromptResizeHandle::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = true;
+        lastGlobalY_ = event->globalPosition().toPoint().y();
+        grabMouse();
+        update();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void PromptResizeHandle::mouseMoveEvent(QMouseEvent* event) {
+    if (dragging_) {
+        const int curY = event->globalPosition().toPoint().y();
+        const int delta = curY - lastGlobalY_;
+        lastGlobalY_ = curY;
+        if (delta != 0) {
+            emit draggedBy(delta);
+        }
+        event->accept();
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void PromptResizeHandle::mouseReleaseEvent(QMouseEvent* event) {
+    if (dragging_ && event->button() == Qt::LeftButton) {
+        dragging_ = false;
+        releaseMouse();
+        update();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void PromptResizeHandle::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        emit toggleExpandRequested();
+        event->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
+}
+
+void PromptResizeHandle::paintEvent(QPaintEvent* /*event*/) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor barColor = (dragging_ || hovered_) ? QColor("#10a37f") : QColor("#3f3f46");
+    p.setPen(Qt::NoPen);
+    p.setBrush(barColor);
+    const int barW = 44;
+    const int barH = 3;
+    const int x = (width() - barW) / 2;
+    const int y = (height() - barH) / 2;
+    p.drawRoundedRect(QRectF(x, y, barW, barH), 1.5, 1.5);
 }
 
 // ─── AiWorker ─────────────────────────────────────────────────────────────────
@@ -225,7 +306,9 @@ enum class UiIconKind {
     ExternalLink,
     Clipboard,
     Paperclip,
-    Bolt
+    Bolt,
+    ExpandVert,
+    CollapseVert
 };
 
 QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), int px = 22) {
@@ -302,6 +385,24 @@ QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), i
                  << QPointF(s * 0.78, s * 0.44)
                  << QPointF(s * 0.51, s * 0.44);
             p.drawPolygon(bolt);
+            break;
+        }
+        case UiIconKind::ExpandVert: {
+            p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.50, s * 0.86));
+            QPolygonF top, bot;
+            top << QPointF(s * 0.28, s * 0.34) << QPointF(s * 0.50, s * 0.12) << QPointF(s * 0.72, s * 0.34);
+            bot << QPointF(s * 0.28, s * 0.66) << QPointF(s * 0.50, s * 0.88) << QPointF(s * 0.72, s * 0.66);
+            p.drawPolyline(top);
+            p.drawPolyline(bot);
+            break;
+        }
+        case UiIconKind::CollapseVert: {
+            QPolygonF top, bot;
+            top << QPointF(s * 0.28, s * 0.18) << QPointF(s * 0.50, s * 0.40) << QPointF(s * 0.72, s * 0.18);
+            bot << QPointF(s * 0.28, s * 0.82) << QPointF(s * 0.50, s * 0.60) << QPointF(s * 0.72, s * 0.82);
+            p.drawPolyline(top);
+            p.drawPolyline(bot);
+            p.drawLine(QPointF(s * 0.22, s * 0.50), QPointF(s * 0.78, s * 0.50));
             break;
         }
     }
@@ -509,6 +610,10 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         quickTasksBtn_->setFixedSize(iconBtnSz, iconBtnSz);
         quickTasksBtn_->setIconSize(iconGlyphSz);
     }
+    if (expandPromptBtn_) {
+        expandPromptBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        expandPromptBtn_->setIconSize(iconGlyphSz);
+    }
     if (emptyQuickTasksBtn_) {
         emptyQuickTasksBtn_->setIconSize(QSize(std::clamp(scalePx(16, clamped), 14, 22),
                                                std::clamp(scalePx(16, clamped), 14, 22)));
@@ -530,10 +635,15 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         chatView_->updateGeometry();
     }
     if (promptInput_) {
-        promptInput_->setFixedHeight(std::clamp(scalePx(70, clamped), 56, 120));
         QFont inputFont = promptInput_->font();
         inputFont.setPixelSize(scalePx(14, clamped));
         promptInput_->setFont(inputFont);
+        const int baseH = std::clamp(scalePx(70, clamped), 56, 120);
+        if (promptInputCustomHeight_ > 0) {
+            setPromptInputHeight(promptInputCustomHeight_);
+        } else {
+            promptInput_->setFixedHeight(baseH);
+        }
         promptInput_->updateGeometry();
     }
 
@@ -956,6 +1066,17 @@ void MainWindow::setupUi() {
     });
     controlRow->addWidget(quickTasksBtn_);
 
+    expandPromptBtn_ = new QPushButton(inputContainer);
+    expandPromptBtn_->setIcon(makeVectorIcon(UiIconKind::ExpandVert, QColor("#d4d4d8"), 24));
+    expandPromptBtn_->setIconSize(QSize(20, 20));
+    expandPromptBtn_->setObjectName("compactIconBtn");
+    expandPromptBtn_->setFixedSize(34, 34);
+    expandPromptBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    expandPromptBtn_->setAccessibleName("Expand Prompt Input");
+    expandPromptBtn_->setToolTip("Expand prompt input height (or drag grip bar above)");
+    connect(expandPromptBtn_, &QPushButton::clicked, this, &MainWindow::togglePromptExpanded);
+    controlRow->addWidget(expandPromptBtn_);
+
     attachmentLabel_ = new QLabel("", inputContainer);
     attachmentLabel_->setObjectName("attachmentLabel");
     attachmentLabel_->setVisible(false);
@@ -970,6 +1091,16 @@ void MainWindow::setupUi() {
 
     controlRow->addStretch();
     inputLayout->addLayout(controlRow);
+
+    // Drag-to-resize grip bar above the prompt input box
+    promptResizeHandle_ = new PromptResizeHandle(inputContainer);
+    connect(promptResizeHandle_, &PromptResizeHandle::draggedBy, this, [this](int deltaY) {
+        if (!promptInput_) return;
+        // Dragging UP (negative deltaY) increases height
+        setPromptInputHeight(promptInput_->height() - deltaY);
+    });
+    connect(promptResizeHandle_, &PromptResizeHandle::toggleExpandRequested, this, &MainWindow::togglePromptExpanded);
+    inputLayout->addWidget(promptResizeHandle_);
 
     // Input Edit + Buttons
     auto* promptRow = new QHBoxLayout();
@@ -1013,6 +1144,66 @@ AssistantMode MainWindow::getSelectedMode() const noexcept {
     if (modeCodeRadio_->isChecked()) return AssistantMode::Code;
     if (modeShellRadio_->isChecked()) return AssistantMode::Shell;
     return AssistantMode::Chat;
+}
+
+void MainWindow::setPromptInputHeight(int desiredHeight) {
+    if (!promptInput_) return;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    const int minH = std::max(52, baseH - 14);
+    const int maxH = std::max(minH + 80, std::min(460, height() / 2));
+    const int clamped = std::clamp(desiredHeight, minH, maxH);
+    promptInputCustomHeight_ = clamped;
+    promptInputExpanded_ = (clamped > baseH + 36);
+    promptInput_->setFixedHeight(clamped);
+    promptInput_->updateGeometry();
+    if (expandPromptBtn_) {
+        expandPromptBtn_->setIcon(makeVectorIcon(
+            promptInputExpanded_ ? UiIconKind::CollapseVert : UiIconKind::ExpandVert,
+            promptInputExpanded_ ? QColor("#10a37f") : QColor("#d4d4d8"), 24));
+        expandPromptBtn_->setToolTip(promptInputExpanded_
+            ? "Collapse prompt input to compact height (or drag grip bar)"
+            : "Expand prompt input height (or drag grip bar above)");
+    }
+}
+
+void MainWindow::togglePromptExpanded() {
+    if (!promptInput_) return;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    if (promptInputExpanded_) {
+        promptInputCustomHeight_ = 0;
+        promptInputExpanded_ = false;
+        promptInput_->setFixedHeight(baseH);
+        promptInput_->updateGeometry();
+        if (expandPromptBtn_) {
+            expandPromptBtn_->setIcon(makeVectorIcon(UiIconKind::ExpandVert, QColor("#d4d4d8"), 24));
+            expandPromptBtn_->setToolTip("Expand prompt input height (or drag grip bar above)");
+        }
+    } else {
+        const int docH = static_cast<int>(promptInput_->document()->size().height()) + 20;
+        const int targetH = std::max(scalePx(210, config_.font_size), docH);
+        setPromptInputHeight(targetH);
+    }
+}
+
+void MainWindow::autoFitPromptForText() {
+    if (!promptInput_) return;
+    promptInput_->document()->setTextWidth(std::max(100, promptInput_->viewport()->width()));
+    const int docH = static_cast<int>(promptInput_->document()->size().height()) + 22;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    if (docH > promptInput_->height()) {
+        const int targetH = std::clamp(docH, baseH, std::max(baseH, scalePx(220, config_.font_size)));
+        setPromptInputHeight(targetH);
+    }
+}
+
+void MainWindow::selectPromptMode(local::PromptTargetMode mode) {
+    if (mode == local::PromptTargetMode::Code && modeCodeRadio_) {
+        modeCodeRadio_->setChecked(true);
+    } else if (mode == local::PromptTargetMode::Shell && modeShellRadio_) {
+        modeShellRadio_->setChecked(true);
+    } else if (modeChatRadio_) {
+        modeChatRadio_->setChecked(true);
+    }
 }
 
 void MainWindow::updateQuickTasksBarVisibility() {
@@ -1122,44 +1313,47 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         const QString hint = QString::fromUtf8(py.hint.data(), static_cast<int>(py.hint.size()));
         QMenu* parentPy = pySub ? pySub : &menu;
 
-        auto fillChatPrompt = [this](const QString& text) {
-            if (modeChatRadio_) modeChatRadio_->setChecked(true);
+        const auto targetMode = py.targetMode;
+        auto fillPythonPrompt = [this, targetMode](const QString& text) {
+            selectPromptMode(targetMode);
             if (promptInput_) {
                 promptInput_->setPlainText(text);
+                autoFitPromptForText();
                 promptInput_->setFocus();
                 QTextCursor cursor = promptInput_->textCursor();
                 cursor.movePosition(QTextCursor::End);
                 promptInput_->setTextCursor(cursor);
             }
-            statusBar()->showMessage("Chat Mode selected — edit details if needed and press Enter to generate Python script.", 4500);
+            const QString modeLabel = (targetMode == local::PromptTargetMode::Code) ? "Code Mode" : "Chat Mode";
+            statusBar()->showMessage(modeLabel + " selected — edit details if needed and press Enter to generate stdlib Python 3 script.", 4500);
         };
 
         if (py.pickerKind != local::PathPickerKind::None) {
-            QMenu* pathSub = parentPy->addMenu(title);
+            QMenu* pathSub = parentPy->addMenu(title + "  [Code]");
             pathSub->setStyleSheet(menu.styleSheet());
             QAction* typeAct = pathSub->addAction("Insert Prompt Template...");
-            typeAct->setToolTip(hint + " — generates a cross-platform stdlib-only Python 3 script");
-            connect(typeAct, &QAction::triggered, this, [fillChatPrompt, tmpl]() { fillChatPrompt(tmpl); });
+            typeAct->setToolTip(hint + " — switches to Code Mode (stdlib-only Python 3 script)");
+            connect(typeAct, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
 
             const bool pickDir = (py.pickerKind == local::PathPickerKind::Directory);
             const QString prefix = QString::fromUtf8(py.promptPrefix.data(), static_cast<int>(py.promptPrefix.size()));
             QAction* browseAct = pathSub->addAction(pickDir ? "Browse Folder..." : "Browse File...");
-            connect(browseAct, &QAction::triggered, this, [this, fillChatPrompt, prefix, pickDir]() {
+            connect(browseAct, &QAction::triggered, this, [this, fillPythonPrompt, prefix, pickDir]() {
                 const QString chosen = pickDir
                     ? QFileDialog::getExistingDirectory(this, "Choose Folder")
                     : QFileDialog::getOpenFileName(this, "Choose File", "", "All Files (*.*)");
                 if (chosen.isEmpty()) return;
-                fillChatPrompt(QString("%1 \"%2\"").arg(prefix, chosen));
+                fillPythonPrompt(QString("%1 \"%2\"").arg(prefix, chosen));
             });
         } else {
-            QAction* act = parentPy->addAction(title);
-            act->setToolTip(hint + " — generates a cross-platform stdlib-only Python 3 script");
-            connect(act, &QAction::triggered, this, [fillChatPrompt, tmpl]() { fillChatPrompt(tmpl); });
+            QAction* act = parentPy->addAction(title + "  [Code]");
+            act->setToolTip(hint + " — switches to Code Mode (stdlib-only Python 3 script)");
+            connect(act, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
         }
     }
 
     menu.addSeparator();
-    QAction* libHdr = menu.addAction("Ready-Made AI Prompts (60)");
+    QAction* libHdr = menu.addAction(QString("Ready-Made AI Prompts (%1)").arg(local::getReadyMadeAiPrompts().size()));
     libHdr->setEnabled(false);
 
     std::string_view lastLibCat;
@@ -1170,21 +1364,27 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
             libSub = menu.addMenu(QString::fromUtf8(rp.category.data(), static_cast<int>(rp.category.size())));
             libSub->setStyleSheet(menu.styleSheet());
         }
-        const QString title = QString::fromUtf8(rp.label.data(), static_cast<int>(rp.label.size()));
+        const auto targetMode = rp.targetMode;
+        const QString modeTag = (targetMode == local::PromptTargetMode::Code)
+            ? "  [Code]" : (targetMode == local::PromptTargetMode::Shell ? "  [Shell]" : "");
+        const QString modeName = (targetMode == local::PromptTargetMode::Code)
+            ? "Code Mode" : (targetMode == local::PromptTargetMode::Shell ? "Shell Mode" : "Chat Mode");
+        const QString title = QString::fromUtf8(rp.label.data(), static_cast<int>(rp.label.size())) + modeTag;
         const QString tmpl = QString::fromUtf8(rp.templatePrompt.data(), static_cast<int>(rp.templatePrompt.size()));
         const QString hint = QString::fromUtf8(rp.hint.data(), static_cast<int>(rp.hint.size()));
         QAction* act = (libSub ? libSub : &menu)->addAction(title);
-        act->setToolTip(hint + " — inserts prompt in Chat Mode for you to customize");
-        connect(act, &QAction::triggered, this, [this, tmpl]() {
-            if (modeChatRadio_) modeChatRadio_->setChecked(true);
+        act->setToolTip(hint + " — switches to " + modeName);
+        connect(act, &QAction::triggered, this, [this, tmpl, targetMode, modeName]() {
+            selectPromptMode(targetMode);
             if (promptInput_) {
                 promptInput_->setPlainText(tmpl);
+                autoFitPromptForText();
                 promptInput_->setFocus();
                 QTextCursor cursor = promptInput_->textCursor();
                 cursor.movePosition(QTextCursor::End);
                 promptInput_->setTextCursor(cursor);
             }
-            statusBar()->showMessage("Prompt inserted in Chat Mode — add your details/text and press Enter.", 4500);
+            statusBar()->showMessage("Prompt inserted in " + modeName + " — add your details/text and press Enter.", 4500);
         });
     }
 

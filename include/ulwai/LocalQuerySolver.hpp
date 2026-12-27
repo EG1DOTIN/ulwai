@@ -147,6 +147,12 @@ struct AiShellTaskSpec {
  */
 [[nodiscard]] const std::vector<AiShellTaskSpec>& getAiShellTasks();
 
+enum class PromptTargetMode {
+    Chat,
+    Code,
+    Shell
+};
+
 struct AiPythonPromptSpec {
     std::string_view category;
     std::string_view label;
@@ -154,10 +160,11 @@ struct AiPythonPromptSpec {
     std::string_view hint;
     PathPickerKind pickerKind{PathPickerKind::None};
     std::string_view promptPrefix;
+    PromptTargetMode targetMode{PromptTargetMode::Code};
 };
 
 /**
- * @brief Returns curated cross-platform, stdlib-only Python 3 quick prompts (sent in Chat Mode;
+ * @brief Returns curated cross-platform, stdlib-only Python 3 quick prompts (defaults to Code Mode;
  *        ULWAI never executes AI-generated Python automatically).
  */
 [[nodiscard]] const std::vector<AiPythonPromptSpec>& getAiPythonPrompts();
@@ -167,11 +174,12 @@ struct AiPromptSpec {
     std::string_view label;
     std::string_view templatePrompt;
     std::string_view hint;
+    PromptTargetMode targetMode{PromptTargetMode::Chat};
 };
 
 /**
  * @brief Returns curated ready-made AI prompts for daily routines, engineering, life, and
- *        hard-to-write reasoning tasks (always inserted into Chat Mode for user editing).
+ *        hard-to-write reasoning tasks (switches to Chat/Code/Shell mode automatically).
  */
 [[nodiscard]] const std::vector<AiPromptSpec>& getReadyMadeAiPrompts();
 
