@@ -68,6 +68,7 @@ private:
     QPushButton* zoomOutBtn_{nullptr};
     QPushButton* zoomResetBtn_{nullptr};
     QComboBox* chatOrderCombo_{nullptr};
+    QComboBox* localPolicyCombo_{nullptr};
 
     void setupUi();
     void loadValues();

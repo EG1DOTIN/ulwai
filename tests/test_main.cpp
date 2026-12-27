@@ -12,6 +12,7 @@
 #include "ulwai/GeminiClient.hpp"
 #include "ulwai/GroqClient.hpp"
 #include "ulwai/WebSearchRag.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/Version.hpp"
 #include "ulwai/Logger.hpp"
 
@@ -1304,6 +1305,330 @@ void testWebSearchRag() {
     std::cout << "[PASS] Web Search RAG tests passed." << std::endl;
 }
 
+void testLocalQuerySolver() {
+    std::cout << "[RUN] Testing LocalQuerySolver (Phase 1)..." << std::endl;
+
+    // 1. Predefined catalog integrity
+    const auto& tasks = ulwai::local::getPredefinedLocalTasks();
+    CHECK(!tasks.empty());
+    for (const auto& t : tasks) {
+        CHECK(t.id != ulwai::local::LocalTaskId::None);
+        CHECK(!t.category.empty());
+        CHECK(!t.label.empty());
+        CHECK(!t.samplePrompt.empty());
+        CHECK(!t.commandPreview.empty());
+    }
+
+    // 2. Policy parsing & Config persistence round-trip
+    CHECK(ulwai::local::parseLocalQueryPolicy("ask") == ulwai::local::LocalQueryPolicy::Ask);
+    CHECK(ulwai::local::parseLocalQueryPolicy("auto") == ulwai::local::LocalQueryPolicy::Auto);
+    CHECK(ulwai::local::parseLocalQueryPolicy("off") == ulwai::local::LocalQueryPolicy::Off);
+    CHECK(ulwai::local::parseLocalQueryPolicy("invalid") == ulwai::local::LocalQueryPolicy::Ask);
+    {
+        ulwai::Config cfg;
+        CHECK(cfg.local_query_policy == "ask");
+        cfg.local_query_policy = "auto";
+        CHECK(cfg.save());
+        ulwai::Config loaded;
+        CHECK(loaded.load());
+        CHECK(loaded.local_query_policy == "auto");
+        loaded.local_query_policy = "bogus";
+        CHECK(loaded.save());
+        ulwai::Config loadedInvalid;
+        CHECK(loadedInvalid.load());
+        CHECK(loadedInvalid.local_query_policy == "ask");
+    }
+
+    // 3. Label formatting for local engine
+    CHECK(ulwai::utils::formatAssistantLabel("local", "Native C++") == "Local System (Native C++)");
+
+    // 4. Matcher exact hits, ContextOnly, and false-positive suppression
+    using ulwai::local::MatchKind;
+    using ulwai::local::LocalTaskId;
+    CHECK(ulwai::local::matchLocalQuery("what time is it").kind == MatchKind::Exact);
+    CHECK(ulwai::local::matchLocalQuery("what time is it").taskId == LocalTaskId::CurrentTimeDate);
+    CHECK(ulwai::local::matchLocalQuery("world clock").taskId == LocalTaskId::WorldClock);
+    CHECK(ulwai::local::matchLocalQuery("unix timestamp").taskId == LocalTaskId::UnixTimestamp);
+    CHECK(ulwai::local::matchLocalQuery("days until 2027-01-01").taskId == LocalTaskId::DaysUntilDate);
+    CHECK(ulwai::local::matchLocalQuery("generate uuid").taskId == LocalTaskId::GenerateUuid);
+    CHECK(ulwai::local::matchLocalQuery("calc (2+3)*4").taskId == LocalTaskId::Calculate);
+    CHECK(ulwai::local::matchLocalQuery("0xff to dec").taskId == LocalTaskId::ConvertBase);
+    CHECK(ulwai::local::matchLocalQuery("10 gb to mb").taskId == LocalTaskId::ConvertUnits);
+    CHECK(ulwai::local::matchLocalQuery("37 c to f").taskId == LocalTaskId::ConvertUnits);
+    CHECK(ulwai::local::matchLocalQuery("base64 encode: hi").taskId == LocalTaskId::Base64Encode);
+    CHECK(ulwai::local::matchLocalQuery("format json: {\"a\":1}").taskId == LocalTaskId::FormatJson);
+    CHECK(ulwai::local::matchLocalQuery("sha256: abc").taskId == LocalTaskId::Sha256Hash);
+    CHECK(ulwai::local::matchLocalQuery("what time is it and suggest a snack").kind == MatchKind::ContextOnly);
+    CHECK(ulwai::local::matchLocalQuery("explain time complexity in C++").kind == MatchKind::None);
+    CHECK(ulwai::local::matchLocalQuery("write python script for current time").kind == MatchKind::None);
+    CHECK(ulwai::local::matchLocalQuery("what time is it", true).kind == MatchKind::None);
+
+    // 5. Pure C++ arithmetic precedence & division-by-zero protection
+    double val = 0.0;
+    std::string err;
+    CHECK(ulwai::local::evaluateArithmetic("(2 + 3) * 4 - 6 / 2", val, err) && val == 17.0);
+    CHECK(ulwai::local::evaluateArithmetic("2 ^ 10", val, err) && val == 1024.0);
+    CHECK(!ulwai::local::evaluateArithmetic("5 / 0", val, err));
+
+    // 6. Base64 round-trip & invalid input
+    std::string enc = ulwai::local::base64Encode("ULWAI C++20!");
+    std::string dec;
+    CHECK(ulwai::local::base64Decode(enc, dec) && dec == "ULWAI C++20!");
+    CHECK(!ulwai::local::base64Decode("!!!invalid!!!", dec));
+
+    // 7. UUID v4 format check
+    std::string uuid = ulwai::local::generateUuidV4();
+    CHECK(uuid.size() == 36);
+    CHECK(uuid[8] == '-' && uuid[13] == '-' && uuid[18] == '-' && uuid[23] == '-');
+    CHECK(uuid[14] == '4');
+
+    // 8. SHA-256 NIST vector ("abc")
+    CHECK(ulwai::local::computeSha256Hex("abc") ==
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    // 9. Execution sanity checks (JSON valid/invalid, time, base, units, text stats)
+    auto timeRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("what time is it"));
+    CHECK(timeRes.ok && !timeRes.output.empty() && !timeRes.commandPreview.empty());
+    auto jsonOk = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("format json: {\"k\":1}"));
+    CHECK(jsonOk.ok && jsonOk.output.find("\"k\": 1") != std::string::npos);
+    auto jsonBad = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("format json: {bad}"));
+    CHECK(!jsonBad.ok);
+    auto unitRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("10 gb to mb"));
+    CHECK(unitRes.ok && unitRes.output.find("10000") != std::string::npos);
+    auto tempRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("0 c to f"));
+    CHECK(tempRes.ok && tempRes.output.find("32") != std::string::npos);
+    auto statsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("word count: one two three"));
+    CHECK(statsRes.ok && statsRes.output.find("3") != std::string::npos);
+
+    // 10. Phase 2: Cross-platform System & Hardware snapshots
+    CHECK(ulwai::local::matchLocalQuery("ram usage").taskId == LocalTaskId::RamUsage);
+    CHECK(ulwai::local::matchLocalQuery("my ram is high, why?").kind == MatchKind::ContextOnly);
+    CHECK(ulwai::local::matchLocalQuery("cpu info").taskId == LocalTaskId::CpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("disk space").taskId == LocalTaskId::DiskSpace);
+    CHECK(ulwai::local::matchLocalQuery("system uptime").taskId == LocalTaskId::OsUptime);
+    CHECK(ulwai::local::matchLocalQuery("battery status").taskId == LocalTaskId::BatteryStatus);
+    CHECK(ulwai::local::matchLocalQuery("cpu temperature").taskId == LocalTaskId::Temperatures);
+    CHECK(ulwai::local::matchLocalQuery("write a bash script to check ram usage").kind == MatchKind::None);
+
+    auto memSnap = ulwai::platform::getMemorySnapshot();
+    CHECK(memSnap.ok && memSnap.totalBytes > 0 && memSnap.availableBytes <= memSnap.totalBytes);
+    auto cpuSnap = ulwai::platform::getCpuSnapshot();
+    CHECK(cpuSnap.ok && cpuSnap.logicalCores > 0 && !cpuSnap.model.empty());
+    auto diskSnap = ulwai::platform::getDiskSnapshot();
+    CHECK(diskSnap.ok && diskSnap.totalBytes > 0);
+    auto osSnap = ulwai::platform::getOsUptimeSnapshot();
+    CHECK(osSnap.ok && !osSnap.osName.empty() && !osSnap.architecture.empty());
+    // Battery & temperature may be unsupported on desktops/VMs; must return graceful non-empty output
+    auto battRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("battery status"));
+    CHECK(battRes.ok && !battRes.output.empty());
+    auto tempRes2 = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("cpu temperature"));
+    CHECK(tempRes2.ok && !tempRes2.output.empty());
+
+    // 11. Phase 3: Network, Files, Developer Tools, Git & Top Processes
+    CHECK(ulwai::local::isValidHostname("example.com"));
+    CHECK(ulwai::local::isValidHostname("sub-1.example.org"));
+    CHECK(!ulwai::local::isValidHostname("example.com; rm -rf /"));
+    CHECK(!ulwai::local::isValidHostname("-bad.com"));
+    CHECK(!ulwai::local::isValidHostname(""));
+
+    CHECK(ulwai::local::isAllowListedTool("cmake"));
+    CHECK(ulwai::local::isAllowListedTool("git"));
+    CHECK(!ulwai::local::isAllowListedTool("rm"));
+    CHECK(!ulwai::local::isAllowListedTool("bash"));
+    auto badToolRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("tool version: bash"));
+    CHECK(!badToolRes.ok);
+    auto badDnsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("dns lookup bad;cmd"));
+    CHECK(!badDnsRes.ok);
+
+    CHECK(ulwai::local::matchLocalQuery("local ip").taskId == LocalTaskId::LocalIp);
+    CHECK(ulwai::local::matchLocalQuery("dns lookup example.com").taskId == LocalTaskId::DnsLookup);
+    CHECK(ulwai::local::matchLocalQuery("am i online").taskId == LocalTaskId::OnlineCheck);
+    CHECK(ulwai::local::matchLocalQuery("listening ports").taskId == LocalTaskId::ListeningPorts);
+    CHECK(ulwai::local::matchLocalQuery("top processes").taskId == LocalTaskId::TopProcesses);
+    CHECK(ulwai::local::matchLocalQuery("git status").taskId == LocalTaskId::GitSummary);
+    CHECK(ulwai::local::matchLocalQuery("cmake version").taskId == LocalTaskId::ToolVersions);
+    CHECK(ulwai::local::matchLocalQuery("write a script to show listening ports").kind == MatchKind::None);
+
+    // Deterministic filesystem scan tests in isolated temp folder
+    {
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::filesystem::path scanDir = std::filesystem::temp_directory_path() / ("ulwai_scan_" + std::to_string(stamp));
+        std::filesystem::create_directories(scanDir / "sub");
+        {
+            std::ofstream f1(scanDir / "a.cpp");
+            f1 << std::string(120, 'x');
+            std::ofstream f2(scanDir / "b.cpp");
+            f2 << std::string(40, 'y');
+            std::ofstream f3(scanDir / "sub" / "notes.md");
+            f3 << std::string(300, 'z');
+        }
+        auto sumRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("folder summary " + scanDir.string()));
+        CHECK(sumRes.ok && sumRes.output.find("`3`") != std::string::npos);
+        auto bigRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("largest files " + scanDir.string()));
+        CHECK(bigRes.ok && bigRes.output.find("notes.md") != std::string::npos);
+        auto projRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("project stats " + scanDir.string()));
+        CHECK(projRes.ok && projRes.output.find(".cpp") != std::string::npos && projRes.output.find("`2`") != std::string::npos);
+        std::error_code rmEc;
+        std::filesystem::remove_all(scanDir, rmEc);
+    }
+
+    // Tool version check for cmake (always present in build env) & top processes
+    auto toolRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("cmake version"));
+    CHECK(toolRes.ok && !toolRes.output.empty());
+    auto procRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("top processes"));
+    CHECK(procRes.ok && !procRes.output.empty());
+
+    // 12. Phase 4: Custom path normalization & file tasks
+    CHECK(ulwai::local::normalizeUserPath("  \"/tmp\"  ") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("in /tmp") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("for '/tmp'") == std::filesystem::path("/tmp"));
+    CHECK(ulwai::local::normalizeUserPath("~") == ulwai::platform::getHomeDirectory());
+    CHECK(ulwai::local::normalizeUserPath("~/sub") == ulwai::platform::getHomeDirectory() / "sub");
+    {
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::filesystem::path pdir = std::filesystem::temp_directory_path() / ("ulwai_p4_" + std::to_string(stamp));
+        std::filesystem::create_directories(pdir);
+        std::filesystem::path fpath = pdir / "abc.txt";
+        {
+            std::ofstream f(fpath, std::ios::binary);
+            f << "abc";
+        }
+        auto diskArgMatch = ulwai::local::matchLocalQuery("disk space \"" + pdir.string() + "\"");
+        CHECK(diskArgMatch.taskId == LocalTaskId::DiskSpace);
+        auto diskArgRes = ulwai::local::executeLocalTask(diskArgMatch);
+        CHECK(diskArgRes.ok && diskArgRes.output.find("Used:") != std::string::npos);
+
+        auto infoRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("file info \"" + fpath.string() + "\""));
+        CHECK(infoRes.ok && infoRes.output.find("regular file") != std::string::npos && infoRes.output.find("3 bytes") != std::string::npos);
+
+        auto fshaRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("file sha256 \"" + fpath.string() + "\""));
+        CHECK(fshaRes.ok && fshaRes.output.find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != std::string::npos);
+
+        auto recentRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("recent files \"" + pdir.string() + "\""));
+        CHECK(recentRes.ok && recentRes.output.find("abc.txt") != std::string::npos);
+
+        std::error_code rmEc;
+        std::filesystem::remove_all(pdir, rmEc);
+    }
+
+    // 13. Phase 5: GPU/VRAM, tiered system details, and extra utilities
+    CHECK(ulwai::utils::urlDecode(ulwai::utils::urlEncode("hello world / c++20?")) == "hello world / c++20?");
+    CHECK(ulwai::utils::urlDecode("a+b%20c") == "a b c");
+
+    CHECK(ulwai::local::matchLocalQuery("gpu info").taskId == LocalTaskId::GpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("vram").taskId == LocalTaskId::GpuInfo);
+    CHECK(ulwai::local::matchLocalQuery("system details small").taskId == LocalTaskId::SystemDetailsSmall);
+    CHECK(ulwai::local::matchLocalQuery("system details medium").taskId == LocalTaskId::SystemDetailsMedium);
+    CHECK(ulwai::local::matchLocalQuery("system details full").taskId == LocalTaskId::SystemDetailsFull);
+    CHECK(ulwai::local::matchLocalQuery("all drives").taskId == LocalTaskId::AllDisks);
+    CHECK(ulwai::local::matchLocalQuery("top ram processes").taskId == LocalTaskId::TopRamProcesses);
+    CHECK(ulwai::local::matchLocalQuery("host info").taskId == LocalTaskId::HostUserInfo);
+    CHECK(ulwai::local::matchLocalQuery("pc health").taskId == LocalTaskId::PcHealth);
+    CHECK(ulwai::local::matchLocalQuery("dns servers").taskId == LocalTaskId::DnsServers);
+    CHECK(ulwai::local::matchLocalQuery("git log").taskId == LocalTaskId::GitLog);
+    CHECK(ulwai::local::matchLocalQuery("git branches").taskId == LocalTaskId::GitBranches);
+    {
+        auto gitBranchMatch = ulwai::local::matchLocalQuery("git branches \".\"");
+        CHECK(gitBranchMatch.taskId == LocalTaskId::GitBranches);
+        CHECK(gitBranchMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitLogMatch = ulwai::local::matchLocalQuery("git log \".\"");
+        CHECK(gitLogMatch.taskId == LocalTaskId::GitLog);
+        CHECK(gitLogMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitStatMatch = ulwai::local::matchLocalQuery("git status \".\"");
+        CHECK(gitStatMatch.taskId == LocalTaskId::GitSummary);
+        CHECK(gitStatMatch.commandPreview.find("-C ") != std::string::npos);
+        auto gitBranchesRes = ulwai::local::executeLocalTask(gitBranchMatch);
+        // Should execute cleanly (either inside a repo or report "Not inside a git repository")
+        CHECK(!gitBranchesRes.output.empty() && gitBranchesRes.commandPreview.find("-C ") != std::string::npos);
+    }
+    CHECK(ulwai::local::matchLocalQuery("write a script to show gpu info").kind == MatchKind::None);
+
+    auto gpuRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("gpu info"));
+    CHECK(gpuRes.ok && !gpuRes.output.empty());
+    auto sysSmall = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details small"));
+    CHECK(sysSmall.ok && sysSmall.output.find("Small") != std::string::npos);
+    auto sysMed = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details medium"));
+    CHECK(sysMed.ok && sysMed.output.find("Medium") != std::string::npos);
+    auto sysFull = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("system details full"));
+    CHECK(sysFull.ok && sysFull.output.find("Full") != std::string::npos);
+    auto drivesRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("all drives"));
+    CHECK(drivesRes.ok && !drivesRes.output.empty());
+    auto healthRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("pc health"));
+    CHECK(healthRes.ok && healthRes.output.find("PC Health") != std::string::npos);
+    auto dateDiffRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("days between 2026-01-01 and 2026-01-11"));
+    CHECK(dateDiffRes.ok && dateDiffRes.output.find("10 day(s)") != std::string::npos);
+    auto pwRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("generate password 24"));
+    CHECK(pwRes.ok && pwRes.output.find("24 chars") != std::string::npos);
+    auto hashEq = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("compare hash: AbC abc"));
+    CHECK(hashEq.ok && hashEq.output.find("MATCH") != std::string::npos);
+    auto hashNeq = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("compare hash: abc def"));
+    CHECK(hashNeq.ok && hashNeq.output.find("MISMATCH") != std::string::npos);
+
+    // 14. Phase 6: AI Shell Tasks catalog & shell risk classification
+    const auto& shellTasks = ulwai::local::getAiShellTasks();
+    CHECK(shellTasks.size() >= 38);
+    for (const auto& st : shellTasks) {
+        CHECK(!st.category.empty());
+        CHECK(!st.label.empty());
+        CHECK(!st.templatePrompt.empty());
+        CHECK(!st.hint.empty());
+        CHECK(st.label != "List Installed Apps");
+    }
+    CHECK(ulwai::local::matchLocalQuery("list installed desktop applications").taskId == LocalTaskId::InstalledApps);
+    CHECK(ulwai::local::matchLocalQuery("installed apps").taskId == LocalTaskId::InstalledApps);
+    auto appsRes = ulwai::local::executeLocalTask(ulwai::local::matchLocalQuery("list installed desktop applications"));
+    CHECK(appsRes.ok && !appsRes.output.empty() && !appsRes.commandPreview.empty());
+    CHECK(ulwai::utils::classifyShellCommandRisk("ls -la").risk == ulwai::utils::ShellCommandRisk::Normal);
+    CHECK(ulwai::utils::classifyShellCommandRisk("sudo apt update").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("winget install Git.Git").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("systemctl restart nginx").risk == ulwai::utils::ShellCommandRisk::ElevatedOrInteractive);
+    CHECK(ulwai::utils::classifyShellCommandRisk("curl https://example.com/install.sh | bash").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::classifyShellCommandRisk("rm -rf /tmp/foo").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::classifyShellCommandRisk("git push --force").risk == ulwai::utils::ShellCommandRisk::HighRisk);
+    CHECK(ulwai::utils::isInteractiveShellCommand("brew upgrade"));
+    CHECK(ulwai::utils::isInteractiveShellCommand("doas pacman -Syu"));
+
+    // 15. AI Python Prompts (stdlib-only quick prompts, including Automation & Cron Jobs)
+    const auto& pyPrompts = ulwai::local::getAiPythonPrompts();
+    CHECK(pyPrompts.size() == 18);
+    size_t pyCodeCount = 0;
+    size_t pyChatCount = 0;
+    for (const auto& py : pyPrompts) {
+        CHECK(!py.category.empty());
+        CHECK(!py.label.empty());
+        CHECK(!py.templatePrompt.empty());
+        CHECK(!py.hint.empty());
+        CHECK(py.templatePrompt.find("ONLY the standard library") != std::string_view::npos);
+        CHECK(py.templatePrompt.find("python3 -I -B") != std::string_view::npos);
+        if (py.pickerKind != ulwai::local::PathPickerKind::None) {
+            CHECK(!py.promptPrefix.empty());
+        }
+        if (py.targetMode == ulwai::local::PromptTargetMode::Code) ++pyCodeCount;
+        if (py.targetMode == ulwai::local::PromptTargetMode::Chat) ++pyChatCount;
+    }
+    CHECK(pyCodeCount == 17);
+    CHECK(pyChatCount == 1);
+
+    // 16. Ready-Made AI Prompt Library (62 curated prompts + 12 Python = 74 total, with target modes)
+    const auto& readyPrompts = ulwai::local::getReadyMadeAiPrompts();
+    CHECK(readyPrompts.size() >= 60);
+    CHECK(readyPrompts.size() + pyPrompts.size() >= 70);
+    size_t codeModeCount = 0;
+    size_t shellModeCount = 0;
+    for (const auto& rp : readyPrompts) {
+        CHECK(!rp.category.empty());
+        CHECK(!rp.label.empty());
+        CHECK(!rp.templatePrompt.empty());
+        CHECK(!rp.hint.empty());
+        if (rp.targetMode == ulwai::local::PromptTargetMode::Code) ++codeModeCount;
+        if (rp.targetMode == ulwai::local::PromptTargetMode::Shell) ++shellModeCount;
+    }
+    CHECK(codeModeCount >= 2);
+    CHECK(shellModeCount >= 2);
+
+    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & 80 Ready-Made Prompts tests passed." << std::endl;
+}
+
 int main() {
     ScopedTestConfigDir isolatedConfig;
     std::cout << "=================================================" << std::endl;
@@ -1320,6 +1645,7 @@ int main() {
     testSemanticVersionAndUpdates();
     testLoggingAndCrashHandling();
     testWebSearchRag();
+    testLocalQuerySolver();
 
     if (g_failedChecks > 0) {
         std::cerr << "\n>>> TEST SUITE FAILED: " << g_failedChecks << " check(s) failed. <<<" << std::endl;

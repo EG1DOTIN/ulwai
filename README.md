@@ -41,6 +41,10 @@
 - **Web Search RAG (Optional, Zero New Deps):**
   - Parallel official JSON search (`DuckDuckGo Instant Answer + Wikipedia + Stack Overflow` keyless by default, plus `Tavily` / `SearXNG`), overlapping in-memory chunking, Okapi BM25 ranking, and clickable `[1]`/`[2]` source citations.
   - Zero-RAM manual workflow via **`↗` Open in Browser** and **`📋` Paste Context** (supports copied text or a single `http(s)://` URL).
+- **Live Local Query Solver (Offline, Read-Only, Consent-First):**
+  - Solves date/time, pure C++ utilities (calculator, Base64, URL encode/decode, UUID v4, password gen, JSON formatter, SHA-256, hash compare), system snapshots (GPU/VRAM via `nvidia-smi`/DRM/`lspci`/`system_profiler`/DXGI, tiered **System Details** `small`/`medium`/`full`, RAM, CPU, disk/all drives, OS/uptime, host/user, PC health, battery, temps), network info (local IP, DNS lookup/servers, connectivity, listening ports, active connections), custom-path file/folder inspection (`~` & quotes supported, plus GUI **Browse...** picker: disk space, folder summary, largest files, project stats, recent files, file info, streaming file SHA-256), allow-listed tool versions, Git summary/log/branches, and top 5 CPU/RAM processes in `<1 ms` with `0` API tokens.
+  - Default policy is **`ask`** (shows exact command/API preview with `Allow Once`, `Always Allow`, `Forward to AI (Shell Mode)`, and `Cancel`). Switchable in **Settings → Parameters**, CLI `--local-policy <ask|auto|off>`, or REPL `/local`.
+  - **Quick Tasks** (GUI menu & CLI `/tasks`) also includes **AI Shell Tasks** (apps, packages, downloads, archives, services, diagnostics, dev/Git/Docker, media) that always ask permission and route root/package-manager/interactive or high-risk commands to your **system terminal only**, **18 AI Python Prompts (Stdlib Only)** (including **Automation & Cron Jobs** with `crontab`/`launchd`/`schtasks` templates), and **62 Ready-Made AI Prompts** across 8 categories (writing, coding, architecture/DevOps, learning, planning, data/career, everyday life, and meta-prompts) inserted into the matching `Chat`/`Code`/`Shell` mode.
 - **Shell Mode:** Generates commands with interactive confirmation dialogs in UI and terminal (`[y/N]`), safely executing approved commands and capturing console output back into the conversation context.
 - **Portability:** Strictly cross-platform C++20 (Linux, Windows, macOS). No hardcoded system paths; all configurations and history are managed relative to user config standards (`~/.config/ulwai` on Linux/macOS, `%APPDATA%\ulwai` on Windows).
 - **Standalone CLI Binary (`ulwai-cli`):** Zero Qt dependencies; can be compiled and deployed on headless servers, containers, or legacy systems with tiny footprint (<15 MB RAM, ~700 KB binary).
@@ -57,7 +61,7 @@ Comprehensive architectural and engineering documentation is available in the [`
 | ⚡ [**Query Flow & Streaming**](docs/QUERY_FLOW.md) | Sequence diagrams of async `AiWorker` streaming, SSE chunk parsing, and safe shell execution approval loop. |
 | 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | Step-by-step setup & API key generation guide for all 7 backends (Pollinations, DuckDuckGo, Ollama, Gemini, Groq, OpenRouter, OpenAI-Compatible). |
 | 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (including Web Search RAG & BM25) and multi-OS GitHub Actions workflow specification. |
-| 📝 [**Release Notes (v2.2.0)**](docs/progress/release-notes-v2.2.0.md) | Latest changes: free-tier cloud providers, Web Search RAG, and dark UI polish. |
+| 📝 [**Release Notes (v2.3.0)**](docs/progress/release-notes-v2.3.0.md) | Latest changes: Live Local Query Solver, AI Shell risk routing, 80 ready-made prompts & UI polish. |
 | 📦 [**Third-Party Libraries**](THIRD_PARTY.md) | Inventory of minimal external libraries (MD4C, nlohmann/json, libcurl, Qt 6) and zero-bloat philosophy. |
 
 ---

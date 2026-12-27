@@ -16,6 +16,7 @@
 namespace ulwai::utils {
 
 [[nodiscard]] std::string urlEncode(std::string_view value);
+[[nodiscard]] std::string urlDecode(std::string_view value);
 [[nodiscard]] std::string escapeHtml(std::string_view text);
 
 /**
@@ -32,6 +33,23 @@ void escapeHtmlToStream(std::ostream& out, std::string_view text);
  *        (e.g., top without -b, htop, btop, vim, nano, less, man, ssh, sudo, su).
  */
 [[nodiscard]] bool isInteractiveShellCommand(std::string_view command) noexcept;
+
+enum class ShellCommandRisk {
+    Normal,
+    ElevatedOrInteractive,
+    HighRisk
+};
+
+struct ShellCommandRiskInfo {
+    ShellCommandRisk risk{ShellCommandRisk::Normal};
+    std::string reason;
+};
+
+/**
+ * @brief Classifies shell command risk for terminal-only routing and high-risk warnings.
+ */
+[[nodiscard]] ShellCommandRiskInfo classifyShellCommandRisk(std::string_view command);
+
 [[nodiscard]] std::string formatLanguageLabel(std::string_view lang);
 
 /**

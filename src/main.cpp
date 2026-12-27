@@ -151,6 +151,7 @@ int main(int argc, char* argv[]) {
                    arg == "-v" || arg == "--version" || arg == "-c" ||
                    arg == "--code" || arg == "-s" || arg == "--shell" ||
                    arg == "-w" || arg == "--web" || arg == "--web-source" ||
+                   arg == "--local-policy" ||
                    arg == "--model" || arg == "--api-key" ||
                    arg == "-f" || arg == "-m" || arg == "--system" ||
                    arg == "--config" || (!arg.empty() && arg[0] != '-')) {

@@ -28,6 +28,7 @@
  */
 
 #include "ulwai/ui/MainWindow.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/WebSearchRag.hpp"
 #include "ulwai/ui/UiStyles.hpp"
 #include "ulwai/ui/SettingsDialog.hpp"
@@ -44,11 +45,14 @@
 #include <QFileDialog>
 #include <QAbstractItemView>
 #include <QMessageBox>
+#include <QMenu>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMouseEvent>
+#include <QPaintEvent>
 #include <QStatusBar>
 #include <QTimer>
 #include <QKeyEvent>
@@ -95,6 +99,85 @@ void PromptInputEdit::keyPressEvent(QKeyEvent* event) {
     } else {
         QTextEdit::keyPressEvent(event);
     }
+}
+
+// ─── PromptResizeHandle ───────────────────────────────────────────────────────
+PromptResizeHandle::PromptResizeHandle(QWidget* parent) : QWidget(parent) {
+    setFixedHeight(8);
+    setCursor(Qt::SizeVerCursor);
+    setToolTip("Drag up/down to resize prompt input (double-click to expand/collapse)");
+    setAccessibleName("Resize Prompt Input");
+}
+
+void PromptResizeHandle::enterEvent(QEnterEvent* event) {
+    hovered_ = true;
+    update();
+    QWidget::enterEvent(event);
+}
+
+void PromptResizeHandle::leaveEvent(QEvent* event) {
+    hovered_ = false;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+void PromptResizeHandle::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = true;
+        lastGlobalY_ = event->globalPosition().toPoint().y();
+        grabMouse();
+        update();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void PromptResizeHandle::mouseMoveEvent(QMouseEvent* event) {
+    if (dragging_) {
+        const int curY = event->globalPosition().toPoint().y();
+        const int delta = curY - lastGlobalY_;
+        lastGlobalY_ = curY;
+        if (delta != 0) {
+            emit draggedBy(delta);
+        }
+        event->accept();
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void PromptResizeHandle::mouseReleaseEvent(QMouseEvent* event) {
+    if (dragging_ && event->button() == Qt::LeftButton) {
+        dragging_ = false;
+        releaseMouse();
+        update();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void PromptResizeHandle::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        emit toggleExpandRequested();
+        event->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
+}
+
+void PromptResizeHandle::paintEvent(QPaintEvent* /*event*/) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor barColor = (dragging_ || hovered_) ? QColor("#10a37f") : QColor("#3f3f46");
+    p.setPen(Qt::NoPen);
+    p.setBrush(barColor);
+    const int barW = 44;
+    const int barH = 3;
+    const int x = (width() - barW) / 2;
+    const int y = (height() - barH) / 2;
+    p.drawRoundedRect(QRectF(x, y, barW, barH), 1.5, 1.5);
 }
 
 // ─── AiWorker ─────────────────────────────────────────────────────────────────
@@ -222,7 +305,10 @@ enum class UiIconKind {
     Globe,
     ExternalLink,
     Clipboard,
-    Paperclip
+    Paperclip,
+    Bolt,
+    ExpandVert,
+    CollapseVert
 };
 
 QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), int px = 22) {
@@ -288,6 +374,35 @@ QIcon makeVectorIcon(UiIconKind kind, const QColor& color = QColor("#d4d4d8"), i
             path.quadTo(s * 0.93, s * 0.27, s * 0.79, s * 0.41);
             path.lineTo(s * 0.46, s * 0.73);
             p.drawPath(path);
+            break;
+        }
+        case UiIconKind::Bolt: {
+            QPolygonF bolt;
+            bolt << QPointF(s * 0.58, s * 0.10)
+                 << QPointF(s * 0.22, s * 0.54)
+                 << QPointF(s * 0.49, s * 0.54)
+                 << QPointF(s * 0.40, s * 0.90)
+                 << QPointF(s * 0.78, s * 0.44)
+                 << QPointF(s * 0.51, s * 0.44);
+            p.drawPolygon(bolt);
+            break;
+        }
+        case UiIconKind::ExpandVert: {
+            p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.50, s * 0.86));
+            QPolygonF top, bot;
+            top << QPointF(s * 0.28, s * 0.34) << QPointF(s * 0.50, s * 0.12) << QPointF(s * 0.72, s * 0.34);
+            bot << QPointF(s * 0.28, s * 0.66) << QPointF(s * 0.50, s * 0.88) << QPointF(s * 0.72, s * 0.66);
+            p.drawPolyline(top);
+            p.drawPolyline(bot);
+            break;
+        }
+        case UiIconKind::CollapseVert: {
+            QPolygonF top, bot;
+            top << QPointF(s * 0.28, s * 0.18) << QPointF(s * 0.50, s * 0.40) << QPointF(s * 0.72, s * 0.18);
+            bot << QPointF(s * 0.28, s * 0.82) << QPointF(s * 0.50, s * 0.60) << QPointF(s * 0.72, s * 0.82);
+            p.drawPolyline(top);
+            p.drawPolyline(bot);
+            p.drawLine(QPointF(s * 0.22, s * 0.50), QPointF(s * 0.78, s * 0.50));
             break;
         }
     }
@@ -491,6 +606,34 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         attachBtn_->setFixedSize(iconBtnSz, iconBtnSz);
         attachBtn_->setIconSize(iconGlyphSz);
     }
+    if (quickTasksBtn_) {
+        quickTasksBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        quickTasksBtn_->setIconSize(iconGlyphSz);
+    }
+    if (expandPromptBtn_) {
+        expandPromptBtn_->setFixedSize(iconBtnSz, iconBtnSz);
+        expandPromptBtn_->setIconSize(iconGlyphSz);
+    }
+    if (emptyQuickTasksBtn_) {
+        emptyQuickTasksBtn_->setIconSize(QSize(std::clamp(scalePx(18, clamped), 15, 24),
+                                               std::clamp(scalePx(18, clamped), 15, 24)));
+        emptyQuickTasksBtn_->setFixedHeight(std::clamp(scalePx(38, clamped), 32, 50));
+        QFont btnFont = emptyQuickTasksBtn_->font();
+        btnFont.setPixelSize(scalePx(14, clamped));
+        emptyQuickTasksBtn_->setFont(btnFont);
+    }
+    if (welcomeTitleLbl_) {
+        welcomeTitleLbl_->setStyleSheet(QString("font-size: %1px; font-weight: 700; color: #f4f4f5; background: transparent; border: none;")
+                                            .arg(scalePx(24, clamped)));
+    }
+    if (welcomeSubLbl_) {
+        welcomeSubLbl_->setStyleSheet(QString("font-size: %1px; color: #a1a1aa; background: transparent; border: none;")
+                                          .arg(scalePx(14, clamped)));
+    }
+    if (welcomeTipLbl_) {
+        welcomeTipLbl_->setStyleSheet(QString("font-size: %1px; color: #71717a; background: transparent; border: none;")
+                                          .arg(std::max(10, scalePx(11, clamped))));
+    }
     if (webSearchCheckBox_) {
         webSearchCheckBox_->setIconSize(iconGlyphSz);
     }
@@ -507,10 +650,15 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         chatView_->updateGeometry();
     }
     if (promptInput_) {
-        promptInput_->setFixedHeight(std::clamp(scalePx(70, clamped), 56, 120));
         QFont inputFont = promptInput_->font();
         inputFont.setPixelSize(scalePx(14, clamped));
         promptInput_->setFont(inputFont);
+        const int baseH = std::clamp(scalePx(70, clamped), 56, 120);
+        if (promptInputCustomHeight_ > 0) {
+            setPromptInputHeight(promptInputCustomHeight_);
+        } else {
+            promptInput_->setFixedHeight(baseH);
+        }
         promptInput_->updateGeometry();
     }
 
@@ -754,7 +902,56 @@ void MainWindow::setupUi() {
                                      .arg(lines)
                                      .arg(lines > 1 ? "s" : ""), 3000);
     });
-    chatLayout->addWidget(chatView_, 1);
+    chatStack_ = new QStackedWidget(chatContainer);
+
+    // Page 0: Centered empty-chat welcome hero with Quick Tasks pill right in the middle
+    emptyQuickTasksBar_ = new QWidget(chatStack_);
+    emptyQuickTasksBar_->setObjectName("emptyQuickTasksBar");
+    emptyQuickTasksBar_->setStyleSheet("QWidget#emptyQuickTasksBar { background-color: #141417; }");
+    auto* heroLayout = new QVBoxLayout(emptyQuickTasksBar_);
+    heroLayout->setContentsMargins(24, 24, 24, 24);
+    heroLayout->setSpacing(12);
+    heroLayout->addStretch(2);
+
+    welcomeTitleLbl_ = new QLabel("How can I help you today?", emptyQuickTasksBar_);
+    welcomeTitleLbl_->setAlignment(Qt::AlignCenter);
+    heroLayout->addWidget(welcomeTitleLbl_);
+
+    welcomeSubLbl_ = new QLabel("ULWAI is an ultra-lightweight native C++20 AI assistant (~40–90 MB typical RAM).", emptyQuickTasksBar_);
+    welcomeSubLbl_->setAlignment(Qt::AlignCenter);
+    welcomeSubLbl_->setWordWrap(true);
+    heroLayout->addWidget(welcomeSubLbl_);
+
+    welcomeTipLbl_ = new QLabel("Tip: Use Ctrl + Mouse Scroll to zoom in/out.", emptyQuickTasksBar_);
+    welcomeTipLbl_->setAlignment(Qt::AlignCenter);
+    heroLayout->addWidget(welcomeTipLbl_);
+
+    heroLayout->addSpacing(12);
+
+    auto* emptyBarRow = new QHBoxLayout();
+    emptyBarRow->addStretch();
+    emptyQuickTasksBtn_ = new QPushButton("Quick Tasks  ▾", emptyQuickTasksBar_);
+    emptyQuickTasksBtn_->setObjectName("compactIconBtn");
+    emptyQuickTasksBtn_->setIcon(makeVectorIcon(UiIconKind::Bolt, QColor("#10a37f"), 24));
+    emptyQuickTasksBtn_->setIconSize(QSize(18, 18));
+    emptyQuickTasksBtn_->setFixedHeight(38);
+    emptyQuickTasksBtn_->setCursor(Qt::PointingHandCursor);
+    emptyQuickTasksBtn_->setToolTip("Browse offline local tasks, AI Shell tasks, Python stdlib prompts, and 62 ready-made prompts");
+    emptyQuickTasksBtn_->setStyleSheet(
+        "QPushButton { padding: 6px 20px; border: 1px solid #3f3f46; border-radius: 19px; background-color: #202026; color: #f4f4f5; font-weight: 600; }"
+        "QPushButton:hover { border-color: #10a37f; background-color: #27272a; }");
+    connect(emptyQuickTasksBtn_, &QPushButton::clicked, this, [this]() {
+        onQuickTasksMenuRequested(emptyQuickTasksBtn_);
+    });
+    emptyBarRow->addWidget(emptyQuickTasksBtn_);
+    emptyBarRow->addStretch();
+    heroLayout->addLayout(emptyBarRow);
+
+    heroLayout->addStretch(3);
+
+    chatStack_->addWidget(emptyQuickTasksBar_);
+    chatStack_->addWidget(chatView_);
+    chatLayout->addWidget(chatStack_, 1);
 
     // Keyboard Shortcuts for Font Zoom (Scales both left sidebar and right chat)
     auto* zoomInAct = new QAction(this);
@@ -898,6 +1095,30 @@ void MainWindow::setupUi() {
     connect(attachBtn_, &QPushButton::clicked, this, &MainWindow::onAttachFileClicked);
     controlRow->addWidget(attachBtn_);
 
+    quickTasksBtn_ = new QPushButton(inputContainer);
+    quickTasksBtn_->setIcon(makeVectorIcon(UiIconKind::Bolt, QColor("#10a37f"), 24));
+    quickTasksBtn_->setIconSize(QSize(20, 20));
+    quickTasksBtn_->setObjectName("compactIconBtn");
+    quickTasksBtn_->setFixedSize(34, 34);
+    quickTasksBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    quickTasksBtn_->setAccessibleName("Quick Local Tasks");
+    quickTasksBtn_->setToolTip("Quick local tasks (offline, read-only, 0 API tokens)");
+    connect(quickTasksBtn_, &QPushButton::clicked, this, [this]() {
+        onQuickTasksMenuRequested(quickTasksBtn_);
+    });
+    controlRow->addWidget(quickTasksBtn_);
+
+    expandPromptBtn_ = new QPushButton(inputContainer);
+    expandPromptBtn_->setIcon(makeVectorIcon(UiIconKind::ExpandVert, QColor("#d4d4d8"), 24));
+    expandPromptBtn_->setIconSize(QSize(20, 20));
+    expandPromptBtn_->setObjectName("compactIconBtn");
+    expandPromptBtn_->setFixedSize(34, 34);
+    expandPromptBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    expandPromptBtn_->setAccessibleName("Expand Prompt Input");
+    expandPromptBtn_->setToolTip("Expand prompt input height (or drag grip bar above)");
+    connect(expandPromptBtn_, &QPushButton::clicked, this, &MainWindow::togglePromptExpanded);
+    controlRow->addWidget(expandPromptBtn_);
+
     attachmentLabel_ = new QLabel("", inputContainer);
     attachmentLabel_->setObjectName("attachmentLabel");
     attachmentLabel_->setVisible(false);
@@ -912,6 +1133,16 @@ void MainWindow::setupUi() {
 
     controlRow->addStretch();
     inputLayout->addLayout(controlRow);
+
+    // Drag-to-resize grip bar above the prompt input box
+    promptResizeHandle_ = new PromptResizeHandle(inputContainer);
+    connect(promptResizeHandle_, &PromptResizeHandle::draggedBy, this, [this](int deltaY) {
+        if (!promptInput_) return;
+        // Dragging UP (negative deltaY) increases height
+        setPromptInputHeight(promptInput_->height() - deltaY);
+    });
+    connect(promptResizeHandle_, &PromptResizeHandle::toggleExpandRequested, this, &MainWindow::togglePromptExpanded);
+    inputLayout->addWidget(promptResizeHandle_);
 
     // Input Edit + Buttons
     auto* promptRow = new QHBoxLayout();
@@ -957,9 +1188,275 @@ AssistantMode MainWindow::getSelectedMode() const noexcept {
     return AssistantMode::Chat;
 }
 
+void MainWindow::setPromptInputHeight(int desiredHeight) {
+    if (!promptInput_) return;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    const int minH = std::max(52, baseH - 14);
+    const int maxH = std::max(minH + 80, std::min(460, height() / 2));
+    const int clamped = std::clamp(desiredHeight, minH, maxH);
+    promptInputCustomHeight_ = clamped;
+    promptInputExpanded_ = (clamped > baseH + 36);
+    promptInput_->setFixedHeight(clamped);
+    promptInput_->updateGeometry();
+    if (expandPromptBtn_) {
+        expandPromptBtn_->setIcon(makeVectorIcon(
+            promptInputExpanded_ ? UiIconKind::CollapseVert : UiIconKind::ExpandVert,
+            promptInputExpanded_ ? QColor("#10a37f") : QColor("#d4d4d8"), 24));
+        expandPromptBtn_->setToolTip(promptInputExpanded_
+            ? "Collapse prompt input to compact height (or drag grip bar)"
+            : "Expand prompt input height (or drag grip bar above)");
+    }
+}
+
+void MainWindow::togglePromptExpanded() {
+    if (!promptInput_) return;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    if (promptInputExpanded_) {
+        promptInputCustomHeight_ = 0;
+        promptInputExpanded_ = false;
+        promptInput_->setFixedHeight(baseH);
+        promptInput_->updateGeometry();
+        if (expandPromptBtn_) {
+            expandPromptBtn_->setIcon(makeVectorIcon(UiIconKind::ExpandVert, QColor("#d4d4d8"), 24));
+            expandPromptBtn_->setToolTip("Expand prompt input height (or drag grip bar above)");
+        }
+    } else {
+        const int docH = static_cast<int>(promptInput_->document()->size().height()) + 20;
+        const int targetH = std::max(scalePx(210, config_.font_size), docH);
+        setPromptInputHeight(targetH);
+    }
+}
+
+void MainWindow::autoFitPromptForText() {
+    if (!promptInput_) return;
+    promptInput_->document()->setTextWidth(std::max(100, promptInput_->viewport()->width()));
+    const int docH = static_cast<int>(promptInput_->document()->size().height()) + 22;
+    const int baseH = std::clamp(scalePx(70, config_.font_size), 56, 120);
+    if (docH > promptInput_->height()) {
+        const int targetH = std::clamp(docH, baseH, std::max(baseH, scalePx(220, config_.font_size)));
+        setPromptInputHeight(targetH);
+    }
+}
+
+void MainWindow::selectPromptMode(local::PromptTargetMode mode) {
+    if (mode == local::PromptTargetMode::Code && modeCodeRadio_) {
+        modeCodeRadio_->setChecked(true);
+    } else if (mode == local::PromptTargetMode::Shell && modeShellRadio_) {
+        modeShellRadio_->setChecked(true);
+    } else if (modeChatRadio_) {
+        modeChatRadio_->setChecked(true);
+    }
+}
+
+void MainWindow::updateQuickTasksBarVisibility() {
+    if (!chatStack_) return;
+    const bool isEmpty = conversation_.currentSession().messages.empty();
+    chatStack_->setCurrentIndex(isEmpty ? 0 : 1);
+}
+
 void MainWindow::refreshActiveSessionView() {
     chatView_->renderSession(conversation_.currentSession());
     sidebar_->selectSession(conversation_.currentSession().id);
+    updateQuickTasksBarVisibility();
+}
+
+void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
+    QMenu menu(this);
+    menu.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+
+    // 1. Offline Read-Only Tasks submenu
+    QMenu* offlineMenu = menu.addMenu("Offline Read-Only Tasks");
+    offlineMenu->setStyleSheet(menu.styleSheet());
+
+    std::string_view lastCat;
+    QMenu* currentSub = nullptr;
+    for (const auto& spec : local::getPredefinedLocalTasks()) {
+        if (spec.category != lastCat) {
+            lastCat = spec.category;
+            currentSub = offlineMenu->addMenu(QString::fromUtf8(spec.category.data(), static_cast<int>(spec.category.size())));
+            currentSub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(spec.label.data(), static_cast<int>(spec.label.size()));
+        const auto id = spec.id;
+        QMenu* parentMenu = currentSub ? currentSub : offlineMenu;
+        if (spec.pickerKind != local::PathPickerKind::None) {
+            QMenu* pathSub = parentMenu->addMenu(title);
+            pathSub->setStyleSheet(menu.styleSheet());
+            QAction* typeAct = pathSub->addAction("Type Path in Prompt...");
+            typeAct->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
+            connect(typeAct, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+
+            const bool pickDir = (spec.pickerKind == local::PathPickerKind::Directory);
+            QAction* browseAct = pathSub->addAction(pickDir ? "Browse Folder..." : "Browse File...");
+            connect(browseAct, &QAction::triggered, this, [this, id, pickDir]() {
+                const auto* sp = local::findLocalTaskSpec(id);
+                if (!sp) return;
+                const QString chosen = pickDir
+                    ? QFileDialog::getExistingDirectory(this, "Choose Folder")
+                    : QFileDialog::getOpenFileName(this, "Choose File", "", "All Files (*.*)");
+                if (chosen.isEmpty()) return;
+                const QString prefix = QString::fromUtf8(sp->promptPrefix.data(), static_cast<int>(sp->promptPrefix.size()));
+                const QString query = QString("%1 \"%2\"").arg(prefix, chosen);
+                submitPromptInternal(query, AssistantMode::Chat);
+            });
+        } else {
+            QAction* act = parentMenu->addAction(title);
+            act->setToolTip(QString::fromUtf8(spec.commandPreview.data(), static_cast<int>(spec.commandPreview.size())));
+            connect(act, &QAction::triggered, this, [this, id]() { onQuickTaskSelected(id); });
+        }
+    }
+
+    // 2. AI Shell Tasks submenu
+    QMenu* shellRootMenu = menu.addMenu("AI Shell Tasks (Confirm First)");
+    shellRootMenu->setStyleSheet(menu.styleSheet());
+
+    std::string_view lastShellCat;
+    QMenu* shellSub = nullptr;
+    for (const auto& task : local::getAiShellTasks()) {
+        if (task.category != lastShellCat) {
+            lastShellCat = task.category;
+            shellSub = shellRootMenu->addMenu(QString::fromUtf8(task.category.data(), static_cast<int>(task.category.size())));
+            shellSub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(task.label.data(), static_cast<int>(task.label.size()));
+        const QString tmpl = QString::fromUtf8(task.templatePrompt.data(), static_cast<int>(task.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(task.hint.data(), static_cast<int>(task.hint.size()));
+        const bool needsInput = task.needsInput;
+        QAction* act = (shellSub ? shellSub : shellRootMenu)->addAction(title);
+        act->setToolTip(hint + " — always asks permission before running");
+        connect(act, &QAction::triggered, this, [this, tmpl, needsInput]() {
+            if (modeShellRadio_) modeShellRadio_->setChecked(true);
+            if (needsInput) {
+                if (promptInput_) {
+                    promptInput_->setPlainText(tmpl);
+                    promptInput_->setFocus();
+                    QTextCursor cursor = promptInput_->textCursor();
+                    cursor.movePosition(QTextCursor::End);
+                    promptInput_->setTextCursor(cursor);
+                }
+                statusBar()->showMessage("Shell Mode selected — complete the prompt and press Enter (command will ask permission).", 4500);
+            } else {
+                submitPromptInternal(tmpl, AssistantMode::Shell);
+            }
+        });
+    }
+
+    // 3. AI Python Prompts submenu
+    QMenu* pyRootMenu = menu.addMenu(QString("AI Python Prompts (%1, Stdlib Only)").arg(local::getAiPythonPrompts().size()));
+    pyRootMenu->setStyleSheet(menu.styleSheet());
+
+    std::string_view lastPyCat;
+    QMenu* pySub = nullptr;
+    for (const auto& py : local::getAiPythonPrompts()) {
+        if (py.category != lastPyCat) {
+            lastPyCat = py.category;
+            pySub = pyRootMenu->addMenu(QString::fromUtf8(py.category.data(), static_cast<int>(py.category.size())));
+            pySub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(py.label.data(), static_cast<int>(py.label.size()));
+        const QString tmpl = QString::fromUtf8(py.templatePrompt.data(), static_cast<int>(py.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(py.hint.data(), static_cast<int>(py.hint.size()));
+        QMenu* parentPy = pySub ? pySub : pyRootMenu;
+
+        const auto targetMode = py.targetMode;
+        const QString modeTag = (targetMode == local::PromptTargetMode::Code) ? "  [Code]" : "";
+        const QString modeLabel = (targetMode == local::PromptTargetMode::Code) ? "Code Mode" : "Chat Mode";
+        auto fillPythonPrompt = [this, targetMode, modeLabel](const QString& text) {
+            selectPromptMode(targetMode);
+            if (promptInput_) {
+                promptInput_->setPlainText(text);
+                autoFitPromptForText();
+                promptInput_->setFocus();
+                QTextCursor cursor = promptInput_->textCursor();
+                cursor.movePosition(QTextCursor::End);
+                promptInput_->setTextCursor(cursor);
+            }
+            statusBar()->showMessage(modeLabel + " selected — edit details if needed and press Enter to generate stdlib Python 3 output.", 4500);
+        };
+
+        if (py.pickerKind != local::PathPickerKind::None) {
+            QMenu* pathSub = parentPy->addMenu(title + modeTag);
+            pathSub->setStyleSheet(menu.styleSheet());
+            QAction* typeAct = pathSub->addAction("Insert Prompt Template...");
+            typeAct->setToolTip(hint + " — switches to " + modeLabel + " (stdlib-only Python 3)");
+            connect(typeAct, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
+
+            const bool pickDir = (py.pickerKind == local::PathPickerKind::Directory);
+            const QString prefix = QString::fromUtf8(py.promptPrefix.data(), static_cast<int>(py.promptPrefix.size()));
+            QAction* browseAct = pathSub->addAction(pickDir ? "Browse Folder..." : "Browse File...");
+            connect(browseAct, &QAction::triggered, this, [this, fillPythonPrompt, prefix, pickDir]() {
+                const QString chosen = pickDir
+                    ? QFileDialog::getExistingDirectory(this, "Choose Folder")
+                    : QFileDialog::getOpenFileName(this, "Choose File", "", "All Files (*.*)");
+                if (chosen.isEmpty()) return;
+                fillPythonPrompt(QString("%1 \"%2\"").arg(prefix, chosen));
+            });
+        } else {
+            QAction* act = parentPy->addAction(title + modeTag);
+            act->setToolTip(hint + " — switches to " + modeLabel + " (stdlib-only Python 3)");
+            connect(act, &QAction::triggered, this, [fillPythonPrompt, tmpl]() { fillPythonPrompt(tmpl); });
+        }
+    }
+
+    // 4. Ready-Made AI Prompts submenu
+    QMenu* libRootMenu = menu.addMenu(QString("Ready-Made AI Prompts (%1)").arg(local::getReadyMadeAiPrompts().size()));
+    libRootMenu->setStyleSheet(menu.styleSheet());
+
+    std::string_view lastLibCat;
+    QMenu* libSub = nullptr;
+    for (const auto& rp : local::getReadyMadeAiPrompts()) {
+        if (rp.category != lastLibCat) {
+            lastLibCat = rp.category;
+            libSub = libRootMenu->addMenu(QString::fromUtf8(rp.category.data(), static_cast<int>(rp.category.size())));
+            libSub->setStyleSheet(menu.styleSheet());
+        }
+        const auto targetMode = rp.targetMode;
+        const QString modeTag = (targetMode == local::PromptTargetMode::Code)
+            ? "  [Code]" : (targetMode == local::PromptTargetMode::Shell ? "  [Shell]" : "");
+        const QString modeName = (targetMode == local::PromptTargetMode::Code)
+            ? "Code Mode" : (targetMode == local::PromptTargetMode::Shell ? "Shell Mode" : "Chat Mode");
+        const QString title = QString::fromUtf8(rp.label.data(), static_cast<int>(rp.label.size())) + modeTag;
+        const QString tmpl = QString::fromUtf8(rp.templatePrompt.data(), static_cast<int>(rp.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(rp.hint.data(), static_cast<int>(rp.hint.size()));
+        QAction* act = (libSub ? libSub : libRootMenu)->addAction(title);
+        act->setToolTip(hint + " — switches to " + modeName);
+        connect(act, &QAction::triggered, this, [this, tmpl, targetMode, modeName]() {
+            selectPromptMode(targetMode);
+            if (promptInput_) {
+                promptInput_->setPlainText(tmpl);
+                autoFitPromptForText();
+                promptInput_->setFocus();
+                QTextCursor cursor = promptInput_->textCursor();
+                cursor.movePosition(QTextCursor::End);
+                promptInput_->setTextCursor(cursor);
+            }
+            statusBar()->showMessage("Prompt inserted in " + modeName + " — add your details/text and press Enter.", 4500);
+        });
+    }
+
+    if (anchor) {
+        menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));
+    } else {
+        menu.exec(QCursor::pos());
+    }
+}
+
+void MainWindow::onQuickTaskSelected(local::LocalTaskId taskId) {
+    const auto* spec = local::findLocalTaskSpec(taskId);
+    if (!spec) return;
+    const QString sample = QString::fromUtf8(spec->samplePrompt.data(), static_cast<int>(spec->samplePrompt.size()));
+    if (spec->needsInput) {
+        if (promptInput_) {
+            promptInput_->setPlainText(sample);
+            promptInput_->setFocus();
+            QTextCursor cursor = promptInput_->textCursor();
+            cursor.movePosition(QTextCursor::End);
+            promptInput_->setTextCursor(cursor);
+        }
+        statusBar()->showMessage("Edit the input and press Enter to run locally.", 3500);
+        return;
+    }
+    submitPromptInternal(sample, AssistantMode::Chat);
 }
 
 void MainWindow::onSendClicked() {
@@ -987,11 +1484,78 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
     if (isGenerating_) return;
 
     std::string fullPrompt = promptText.toStdString();
+    std::string sys = config_.system_prompt;
+
+    const auto localPolicy = local::parseLocalQueryPolicy(config_.local_query_policy);
+    if (mode == AssistantMode::Chat && localPolicy != local::LocalQueryPolicy::Off) {
+        const std::string matchText = webQueryOverride.trimmed().isEmpty()
+            ? fullPrompt : webQueryOverride.trimmed().toStdString();
+        auto localMatch = local::matchLocalQuery(matchText, false);
+        if (localMatch.kind != local::MatchKind::None) {
+            bool approved = (localPolicy == local::LocalQueryPolicy::Auto);
+            if (!approved) {
+                QMessageBox dlg(this);
+                dlg.setWindowTitle("Local System Task — Permission Required");
+                dlg.setIcon(QMessageBox::Question);
+                dlg.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+                dlg.setText(QString("<b>%1</b>").arg(QString::fromStdString(localMatch.label)));
+                dlg.setInformativeText(
+                    QString("This read-only local query can be answered offline without sending data to an AI API.\n\n"
+                            "Will execute:\n  %1\n\n"
+                            "You can change this default in Settings → Parameters.")
+                        .arg(QString::fromStdString(localMatch.commandPreview)));
+                QPushButton* allowOnceBtn = dlg.addButton("Allow Once", QMessageBox::AcceptRole);
+                QPushButton* alwaysAllowBtn = dlg.addButton("Always Allow", QMessageBox::YesRole);
+                QPushButton* forwardShellBtn = dlg.addButton("Forward to AI (Shell Mode)", QMessageBox::ActionRole);
+                dlg.addButton("Cancel", QMessageBox::RejectRole);
+                dlg.setDefaultButton(allowOnceBtn);
+                dlg.exec();
+
+                if (dlg.clickedButton() == allowOnceBtn) {
+                    approved = true;
+                } else if (dlg.clickedButton() == alwaysAllowBtn) {
+                    approved = true;
+                    config_.local_query_policy = "auto";
+                    (void)config_.save();
+                    statusBar()->showMessage("Local task policy set to Always Allow (change in Settings).", 4000);
+                } else if (dlg.clickedButton() == forwardShellBtn) {
+                    mode = AssistantMode::Shell;
+                    if (modeShellRadio_) modeShellRadio_->setChecked(true);
+                } else {
+                    statusBar()->showMessage("Local task cancelled.", 2500);
+                    return;
+                }
+            }
+            if (approved) {
+                auto localRes = local::executeLocalTask(localMatch);
+                if (localMatch.kind == local::MatchKind::Exact) {
+                    conversation_.addMessage(Role::User, fullPrompt, false);
+                    chatView_->appendMessage(conversation_.currentSession().messages.back());
+                    conversation_.addMessage(Role::Assistant, localRes.output, false, "", false, "local", localRes.commandPreview);
+                    chatView_->appendMessage(conversation_.currentSession().messages.back());
+                    sidebar_->refreshSessions();
+                    sidebar_->selectSession(conversation_.currentSession().id);
+                    updateQuickTasksBarVisibility();
+                    updateMemoryUsageLabel();
+                    statusBar()->showMessage(
+                        QString("Answered locally (0 tokens): %1").arg(QString::fromStdString(localRes.commandPreview)),
+                        4000);
+                    return;
+                }
+                if (localRes.ok && !localRes.contextSnippet.empty()) {
+                    if (!sys.empty()) sys += "\n\n";
+                    sys += "[Live Local Context]\n" + localRes.contextSnippet + "\n[/Live Local Context]";
+                }
+            }
+        }
+    }
+
     bool isShell = (mode == AssistantMode::Shell);
 
     conversation_.addMessage(Role::User, fullPrompt, isShell);
     chatView_->appendMessage(conversation_.currentSession().messages.back());
     sidebar_->selectSession(conversation_.currentSession().id);
+    updateQuickTasksBarVisibility();
 
     std::string engine = engineSelector_->currentData().toString().toStdString();
     auto client = ConversationManager::createClient(engine, config_);
@@ -1000,7 +1564,6 @@ void MainWindow::submitPromptInternal(const QString& promptText, AssistantMode m
         return;
     }
 
-    std::string sys = config_.system_prompt;
     if (mode == AssistantMode::Shell) {
         sys = "You are a shell command expert. User environment: " + platform::getSystemEnvironmentSummary() +
               ". Respond with ONLY the exact single-line raw shell command that works on this system. "
@@ -1668,26 +2231,41 @@ void MainWindow::onShellCommandConfirmed(size_t messageIndex, const QString& com
         return;
     }
 
-    // Only prompt when the command appears interactive/TUI or uses sudo (avoid double confirmation on normal commands)
-    if (utils::isInteractiveShellCommand(command.toStdString())) {
+    const auto riskInfo = utils::classifyShellCommandRisk(command.toStdString());
+    if (riskInfo.risk == utils::ShellCommandRisk::HighRisk) {
         QMessageBox msgBox(this);
-        msgBox.setWindowTitle("Interactive / Sudo Command Detected");
+        msgBox.setWindowTitle("High-Risk Shell Command");
+        msgBox.setIcon(QMessageBox::Warning);
+        msgBox.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+        msgBox.setText(QString("<b>Warning: Potentially destructive command</b><br><br><code>%1</code>").arg(command.toHtmlEscaped()));
+        msgBox.setInformativeText(QString::fromStdString(riskInfo.reason) +
+                                  "\n\nFor safety, high-risk commands never run inline inside ULWAI. Review carefully before opening in your system terminal.");
+        QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::ActionRole);
+        QPushButton* cancelBtn = msgBox.addButton("Cancel", QMessageBox::RejectRole);
+        msgBox.setDefaultButton(cancelBtn);
+        msgBox.exec();
+        if (msgBox.clickedButton() == termBtn) {
+            onShellOpenInTerminalRequested(messageIndex, command);
+        }
+        return;
+    }
+
+    if (riskInfo.risk == utils::ShellCommandRisk::ElevatedOrInteractive) {
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle("Terminal Required (Elevated / Interactive)");
         msgBox.setIcon(QMessageBox::Information);
-        msgBox.setText(QString("This command appears to need an interactive terminal or password:\n\n%1").arg(command));
-        msgBox.setInformativeText("Full-screen tools (top, htop, vim, nano, ssh) and sudo prompts cannot run interactively inside the chat pipe.");
+        msgBox.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
+        msgBox.setText(QString("This command must run in your system terminal:\n\n%1").arg(command));
+        msgBox.setInformativeText(QString::fromStdString(riskInfo.reason) +
+                                  "\n\nPasswords and root/package-manager commands are opened in your OS terminal only (ULWAI never handles passwords).");
         QPushButton* termBtn = msgBox.addButton("Open in Terminal", QMessageBox::AcceptRole);
-        QPushButton* runHereBtn = msgBox.addButton("Run Here Anyway", QMessageBox::ActionRole);
         msgBox.addButton("Cancel", QMessageBox::RejectRole);
         msgBox.setDefaultButton(termBtn);
         msgBox.exec();
-
         if (msgBox.clickedButton() == termBtn) {
             onShellOpenInTerminalRequested(messageIndex, command);
-            return;
         }
-        if (msgBox.clickedButton() != runHereBtn) {
-            return;
-        }
+        return;
     }
 
     activeShellMessageIndex_ = messageIndex;

@@ -25,6 +25,7 @@ The test executable ([`tests/test_main.cpp`](../tests/test_main.cpp)) validates 
 | **Title Search & Filtering** | `testUtilsEdgeCases` | Case-insensitive and case-sensitive substring matching, whole-word boundary matching, ECMAScript regex searches, protection against invalid unclosed regex patterns, Unicode/Devanagari query validation. |
 | **Crash Handling & Logging** | `testLoggingAndCrashHandling` | Thread-safe logging, level-gated disk flushing (`Error`/`Fatal`), initialization, crash signal handlers installation (`SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`). |
 | **Web Search RAG & BM25** | `testWebSearchRag` | HTML entity decoding, script/style/nav stripping, Tavily/SearXNG/Wikipedia/DuckDuckGo IA/Stack Exchange JSON parsing, unsafe URL rejection, overlapping chunking, Okapi BM25 ranking, citation deduplication, manual context RAG, and pre-cancelled fast exit. |
+| **Live Local Query Solver & Shell Risk** | `testLocalQuerySolver` | Predefined Quick Tasks & AI Shell Tasks catalogs, `local_query_policy` config round-trip, matcher hits/mixed `ContextOnly`/false-positive suppression, arithmetic/Base64/URL encode-decode/UUID v4/SHA-256 (in-memory & streaming file)/hash compare/password gen/date diff, custom path normalization (`~`, quotes, prepositions), GPU/VRAM & tiered system details (`small`/`medium`/`full`), mounted drives, hostname validation, tool allow-list rejection, bounded `std::filesystem` scans, `classifyShellCommandRisk()` (Normal/Elevated/HighRisk), and terminal-only interactive detection. |
 
 ---
 

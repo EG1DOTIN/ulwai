@@ -156,6 +156,7 @@ The top bar features an integrated, real-time title search engine with instant f
 │   ├── GeminiClient.hpp        # Google Gemini (AI Studio) client
 │   ├── GroqClient.hpp          # Groq Cloud client
 │   ├── WebSearchRag.hpp        # Zero-dependency Web Search RAG (JSON APIs + BM25 + citations)
+│   ├── LocalQuerySolver.hpp    # Offline read-only solver, GPU/system tiers & AI Shell Tasks catalog
 │   ├── cli/
 │   │   └── CliRunner.hpp       # CLI argument parsing, one-shot prompt, REPL runner
 │   └── ui/

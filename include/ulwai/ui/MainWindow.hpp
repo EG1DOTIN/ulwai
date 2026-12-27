@@ -14,11 +14,13 @@
 #include <QRadioButton>
 #include <QCheckBox>
 #include <QHBoxLayout>
+#include <QStackedWidget>
 #include <QThread>
 #include <QProcess>
 #include <atomic>
 #include "ulwai/Config.hpp"
 #include "ulwai/ConversationManager.hpp"
+#include "ulwai/LocalQuerySolver.hpp"
 #include "ulwai/ui/SessionSidebar.hpp"
 #include "ulwai/ui/ChatBubbleView.hpp"
 
@@ -32,6 +34,27 @@ signals:
     void sendRequested();
 protected:
     void keyPressEvent(QKeyEvent* event) override;
+};
+
+class PromptResizeHandle : public QWidget {
+    Q_OBJECT
+public:
+    explicit PromptResizeHandle(QWidget* parent = nullptr);
+signals:
+    void draggedBy(int deltaY);
+    void toggleExpandRequested();
+protected:
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+private:
+    bool dragging_{false};
+    bool hovered_{false};
+    int lastGlobalY_{0};
 };
 
 class AiWorker : public QThread {
@@ -105,6 +128,8 @@ private slots:
     void onStopClicked();
     void onAttachFileClicked();
     void onRemoveAttachmentClicked();
+    void onQuickTasksMenuRequested(QWidget* anchor);
+    void onQuickTaskSelected(local::LocalTaskId taskId);
     void onOpenInBrowserClicked();
     void onPasteContextClicked();
     void onEngineChanged(int index);
@@ -135,6 +160,8 @@ private:
     SessionSidebar* sidebar_{nullptr};
     ChatBubbleView* chatView_{nullptr};
     PromptInputEdit* promptInput_{nullptr};
+    PromptResizeHandle* promptResizeHandle_{nullptr};
+    QPushButton* expandPromptBtn_{nullptr};
     QPushButton* sendBtn_{nullptr};
     QPushButton* stopBtn_{nullptr};
     QComboBox* engineSelector_{nullptr};
@@ -154,6 +181,13 @@ private:
     QPushButton* browserBtn_{nullptr};
     QPushButton* pasteCtxBtn_{nullptr};
     QPushButton* attachBtn_{nullptr};
+    QPushButton* quickTasksBtn_{nullptr};
+    QStackedWidget* chatStack_{nullptr};
+    QWidget* emptyQuickTasksBar_{nullptr};
+    QLabel* welcomeTitleLbl_{nullptr};
+    QLabel* welcomeSubLbl_{nullptr};
+    QLabel* welcomeTipLbl_{nullptr};
+    QPushButton* emptyQuickTasksBtn_{nullptr};
     QPushButton* updateBannerBtn_{nullptr};
     QLabel* attachmentLabel_{nullptr};
     QPushButton* removeAttachmentBtn_{nullptr};
@@ -183,14 +217,21 @@ private:
     bool activeShellTruncated_{false};
     QTimer* shellFlushTimer_{nullptr};
     bool shellOutputDirty_{false};
+    int promptInputCustomHeight_{0};
+    bool promptInputExpanded_{false};
 
     void stopActiveShellProcess();
     void flushShellOutputLive();
+    void setPromptInputHeight(int desiredHeight);
+    void togglePromptExpanded();
+    void autoFitPromptForText();
+    void selectPromptMode(local::PromptTargetMode mode);
     void submitPromptInternal(const QString& promptText, AssistantMode mode, const QString& webQueryOverride = QString());
 
     void setupUi();
     void refreshUiLayout();
     void refreshActiveSessionView();
+    void updateQuickTasksBarVisibility();
     [[nodiscard]] AssistantMode getSelectedMode() const noexcept;
 };
 

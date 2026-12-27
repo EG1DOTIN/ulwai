@@ -262,6 +262,17 @@ void SettingsDialog::setupUi() {
     chatOrderCombo_->addItem("Latest on top (Newest first)", true);
     formLayout->addRow("Message Order:", chatOrderCombo_);
 
+    // Live Local Queries Policy
+    localPolicyCombo_ = new QComboBox(behaviorTab);
+    localPolicyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    localPolicyCombo_->addItem("Ask before executing (Recommended)", "ask");
+    localPolicyCombo_->addItem("Auto-run read-only tasks", "auto");
+    localPolicyCombo_->addItem("Disabled (Always send to AI)", "off");
+    localPolicyCombo_->setToolTip(
+        "Controls how offline read-only tasks (time, RAM, disk, utils) run. "
+        "Write/delete/sudo commands are never auto-executed.");
+    formLayout->addRow("Local Queries Policy:", localPolicyCombo_);
+
     behaviorLayout->addLayout(formLayout);
 
     auto* behaviorScroll = new QScrollArea(tabs);
@@ -382,6 +393,8 @@ void SettingsDialog::loadValues() {
     fontSizeBox_->setValue(config_.font_size);
     int orderIdx = chatOrderCombo_->findData(config_.chat_sort_latest_first);
     if (orderIdx >= 0) chatOrderCombo_->setCurrentIndex(orderIdx);
+    int policyIdx = localPolicyCombo_->findData(QString::fromStdString(config_.local_query_policy));
+    localPolicyCombo_->setCurrentIndex(policyIdx >= 0 ? policyIdx : 0);
 }
 
 void SettingsDialog::onEngineSelected(int /*index*/) {}
@@ -416,6 +429,7 @@ void SettingsDialog::onSaveClicked() {
 
     config_.font_size = fontSizeBox_->value();
     config_.chat_sort_latest_first = chatOrderCombo_->currentData().toBool();
+    config_.local_query_policy = localPolicyCombo_->currentData().toString().toStdString();
 
     (void)config_.save();
     accept();
