@@ -61,7 +61,7 @@ Comprehensive architectural and engineering documentation is available in the [`
 | ⚡ [**Query Flow & Streaming**](docs/QUERY_FLOW.md) | Sequence diagrams of async `AiWorker` streaming, SSE chunk parsing, and safe shell execution approval loop. |
 | 🔌 [**Engine & Provider Guide**](docs/ENGINE_GUIDE.md) | Step-by-step setup & API key generation guide for all 7 backends (Pollinations, DuckDuckGo, Ollama, Gemini, Groq, OpenRouter, OpenAI-Compatible). |
 | 🧪 [**Testing & CI Matrix**](docs/TESTING_AND_CI.md) | Edge-case test catalog (including Web Search RAG & BM25) and multi-OS GitHub Actions workflow specification. |
-| 📝 [**Release Notes (v2.2.0)**](docs/progress/release-notes-v2.2.0.md) | Latest changes: free-tier cloud providers, Web Search RAG, and dark UI polish. |
+| 📝 [**Release Notes (v2.3.0)**](docs/progress/release-notes-v2.3.0.md) | Latest changes: Live Local Query Solver, AI Shell risk routing, 80 ready-made prompts & UI polish. |
 | 📦 [**Third-Party Libraries**](THIRD_PARTY.md) | Inventory of minimal external libraries (MD4C, nlohmann/json, libcurl, Qt 6) and zero-bloat philosophy. |
 
 ---
