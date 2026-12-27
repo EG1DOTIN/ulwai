@@ -1588,7 +1588,22 @@ void testLocalQuerySolver() {
     CHECK(ulwai::utils::isInteractiveShellCommand("brew upgrade"));
     CHECK(ulwai::utils::isInteractiveShellCommand("doas pacman -Syu"));
 
-    std::cout << "[PASS] LocalQuerySolver & AI Shell Tasks (Phases 1–6) tests passed." << std::endl;
+    // 15. AI Python Prompts (stdlib-only quick prompts)
+    const auto& pyPrompts = ulwai::local::getAiPythonPrompts();
+    CHECK(pyPrompts.size() == 12);
+    for (const auto& py : pyPrompts) {
+        CHECK(!py.category.empty());
+        CHECK(!py.label.empty());
+        CHECK(!py.templatePrompt.empty());
+        CHECK(!py.hint.empty());
+        CHECK(py.templatePrompt.find("ONLY the standard library") != std::string_view::npos);
+        CHECK(py.templatePrompt.find("python3 -I -B") != std::string_view::npos);
+        if (py.pickerKind != ulwai::local::PathPickerKind::None) {
+            CHECK(!py.promptPrefix.empty());
+        }
+    }
+
+    std::cout << "[PASS] LocalQuerySolver, AI Shell Tasks & AI Python Prompts tests passed." << std::endl;
 }
 
 int main() {

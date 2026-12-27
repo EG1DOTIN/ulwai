@@ -1105,6 +1105,59 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         });
     }
 
+    menu.addSeparator();
+    QAction* pyHdr = menu.addAction("AI Python Prompts (Stdlib Only)");
+    pyHdr->setEnabled(false);
+
+    std::string_view lastPyCat;
+    QMenu* pySub = nullptr;
+    for (const auto& py : local::getAiPythonPrompts()) {
+        if (py.category != lastPyCat) {
+            lastPyCat = py.category;
+            pySub = menu.addMenu(QString::fromUtf8(py.category.data(), static_cast<int>(py.category.size())));
+            pySub->setStyleSheet(menu.styleSheet());
+        }
+        const QString title = QString::fromUtf8(py.label.data(), static_cast<int>(py.label.size()));
+        const QString tmpl = QString::fromUtf8(py.templatePrompt.data(), static_cast<int>(py.templatePrompt.size()));
+        const QString hint = QString::fromUtf8(py.hint.data(), static_cast<int>(py.hint.size()));
+        QMenu* parentPy = pySub ? pySub : &menu;
+
+        auto fillChatPrompt = [this](const QString& text) {
+            if (modeChatRadio_) modeChatRadio_->setChecked(true);
+            if (promptInput_) {
+                promptInput_->setPlainText(text);
+                promptInput_->setFocus();
+                QTextCursor cursor = promptInput_->textCursor();
+                cursor.movePosition(QTextCursor::End);
+                promptInput_->setTextCursor(cursor);
+            }
+            statusBar()->showMessage("Chat Mode selected — edit details if needed and press Enter to generate Python script.", 4500);
+        };
+
+        if (py.pickerKind != local::PathPickerKind::None) {
+            QMenu* pathSub = parentPy->addMenu(title);
+            pathSub->setStyleSheet(menu.styleSheet());
+            QAction* typeAct = pathSub->addAction("Insert Prompt Template...");
+            typeAct->setToolTip(hint + " — generates a cross-platform stdlib-only Python 3 script");
+            connect(typeAct, &QAction::triggered, this, [fillChatPrompt, tmpl]() { fillChatPrompt(tmpl); });
+
+            const bool pickDir = (py.pickerKind == local::PathPickerKind::Directory);
+            const QString prefix = QString::fromUtf8(py.promptPrefix.data(), static_cast<int>(py.promptPrefix.size()));
+            QAction* browseAct = pathSub->addAction(pickDir ? "Browse Folder..." : "Browse File...");
+            connect(browseAct, &QAction::triggered, this, [this, fillChatPrompt, prefix, pickDir]() {
+                const QString chosen = pickDir
+                    ? QFileDialog::getExistingDirectory(this, "Choose Folder")
+                    : QFileDialog::getOpenFileName(this, "Choose File", "", "All Files (*.*)");
+                if (chosen.isEmpty()) return;
+                fillChatPrompt(QString("%1 \"%2\"").arg(prefix, chosen));
+            });
+        } else {
+            QAction* act = parentPy->addAction(title);
+            act->setToolTip(hint + " — generates a cross-platform stdlib-only Python 3 script");
+            connect(act, &QAction::triggered, this, [fillChatPrompt, tmpl]() { fillChatPrompt(tmpl); });
+        }
+    }
+
     if (anchor) {
         menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 4)));
     } else {

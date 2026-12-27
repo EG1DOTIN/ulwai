@@ -147,6 +147,21 @@ struct AiShellTaskSpec {
  */
 [[nodiscard]] const std::vector<AiShellTaskSpec>& getAiShellTasks();
 
+struct AiPythonPromptSpec {
+    std::string_view category;
+    std::string_view label;
+    std::string_view templatePrompt;
+    std::string_view hint;
+    PathPickerKind pickerKind{PathPickerKind::None};
+    std::string_view promptPrefix;
+};
+
+/**
+ * @brief Returns curated cross-platform, stdlib-only Python 3 quick prompts (sent in Chat Mode;
+ *        ULWAI never executes AI-generated Python automatically).
+ */
+[[nodiscard]] const std::vector<AiPythonPromptSpec>& getAiPythonPrompts();
+
 /**
  * @brief Finds a task spec by ID (returns nullptr if not found).
  */

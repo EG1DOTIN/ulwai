@@ -1684,6 +1684,62 @@ const std::vector<AiShellTaskSpec>& getAiShellTasks() {
     return kShellTasks;
 }
 
+const std::vector<AiPythonPromptSpec>& getAiPythonPrompts() {
+    static const std::vector<AiPythonPromptSpec> kPyPrompts = {
+        // Data & Configs
+        {"Data & Configs", "Summarize CSV / TSV...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: summarize columns, inferred types, null counts, basic stats (min/max/mean/median), and top 5 values for CSV/TSV file: ",
+         "csv + statistics (read-only summary)", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: summarize columns, inferred types, null counts, basic stats (min/max/mean/median), and top 5 values for CSV/TSV file:"},
+        {"Data & Configs", "Inspect SQLite DB Schema...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: open the SQLite database strictly read-only (`?mode=ro`), list tables, schemas, row counts, and first 5 rows per table for: ",
+         "sqlite3 read-only inspector", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: open the SQLite database strictly read-only (`?mode=ro`), list tables, schemas, row counts, and first 5 rows per table for:"},
+        {"Data & Configs", "Compare Two JSON / Config Files...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: compare two JSON/TOML/config files and print added, removed, and changed keys cleanly for: ",
+         "json / tomllib + difflib", PathPickerKind::None, ""},
+        {"Data & Configs", "Clean / Reformat Pasted Data...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: normalize, deduplicate, and reformat the following CSV/JSON/text data: ",
+         "csv / json / re cleanup", PathPickerKind::None, ""},
+
+        // Files & Logs
+        {"Files & Logs", "Analyze Log File...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: count ERROR/WARN lines by hour/day and list the top 10 recurring messages in log file: ",
+         "re + collections log parser", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: count ERROR/WARN lines by hour/day and list the top 10 recurring messages in log file:"},
+        {"Files & Logs", "Preview Archive Contents...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: list files, compressed/uncompressed sizes, and total count WITHOUT extracting archive: ",
+         "zipfile / tarfile (no extract)", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: list files, compressed/uncompressed sizes, and total count WITHOUT extracting archive:"},
+        {"Files & Logs", "Compare Two Folders (Dry-Run)...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: compare two folders by relative path and file size/hash and report missing, added, and modified files: ",
+         "pathlib + hashlib diff", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: compare two folders (missing, added, modified files) starting with:"},
+        {"Files & Logs", "Find Duplicate Files (SHA-256)...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: find duplicate files by size then SHA-256 (report only, never delete) inside folder: ",
+         "hashlib + pathlib (read-only)", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: find duplicate files by size then SHA-256 (report only, never delete) inside folder:"},
+        {"Files & Logs", "Preview Bulk Rename Table...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: print a safe dry-run table of old -> new filenames (do NOT rename on disk unless `--apply` is passed) for folder: ",
+         "pathlib dry-run preview", PathPickerKind::Directory,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: print a safe dry-run table of old -> new filenames (do NOT rename on disk unless `--apply` is passed) for folder:"},
+
+        // Dev & Utilities
+        {"Dev & Utilities", "Extract URLs / Emails / IPs...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: extract deduplicated URLs, email addresses, and IPv4 addresses from file: ",
+         "re extractor (read-only)", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: extract deduplicated URLs, email addresses, and IPv4 addresses from file:"},
+        {"Dev & Utilities", "Outline Python File (AST)...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: parse syntax using `ast` (without executing the file) and list imports, classes, and functions with line numbers for: ",
+         "ast static outline", PathPickerKind::File,
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: parse syntax using `ast` (without executing the file) and list imports, classes, and functions with line numbers for:"},
+        {"Dev & Utilities", "DST-Aware Timezone Converter...",
+         "Write a short, cross-platform Python 3 script using ONLY the standard library (no pandas, no numpy, no pip installs). Keep it read-only/dry-run by default and show the exact `python3 -I -B` command to run it. Task: convert times accurately with daylight saving time using `zoneinfo` between timezones: ",
+         "datetime + zoneinfo (DST)", PathPickerKind::None, ""},
+    };
+    return kPyPrompts;
+}
+
 // ─── Pure C++ Public Utilities ────────────────────────────────────────────────
 bool evaluateArithmetic(std::string_view expr, double& outValue, std::string& outError) {
     ExprParser parser(expr);

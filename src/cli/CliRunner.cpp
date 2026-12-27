@@ -466,6 +466,15 @@ int CliRunner::runInteractive() {
                 std::cout << "    • " << st.label << "  →  \"" << st.templatePrompt << "\"\n"
                           << "      \033[2m(" << st.hint << ")\033[0m\n";
             }
+            std::cout << "\n\033[1;35mAI Python Prompts (Stdlib Only — Chat Mode, copy & review script):\033[0m\n";
+            lastCat = {};
+            for (const auto& py : local::getAiPythonPrompts()) {
+                if (py.category != lastCat) {
+                    lastCat = py.category;
+                    std::cout << "\n  \033[1m" << py.category << "\033[0m\n";
+                }
+                std::cout << "    • " << py.label << "  \033[2m(" << py.hint << ")\033[0m\n";
+            }
             std::cout << "\n";
             continue;
         }
