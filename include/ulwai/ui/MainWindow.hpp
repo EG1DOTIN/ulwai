@@ -14,6 +14,7 @@
 #include <QRadioButton>
 #include <QCheckBox>
 #include <QHBoxLayout>
+#include <QStackedWidget>
 #include <QThread>
 #include <QProcess>
 #include <atomic>
@@ -181,7 +182,11 @@ private:
     QPushButton* pasteCtxBtn_{nullptr};
     QPushButton* attachBtn_{nullptr};
     QPushButton* quickTasksBtn_{nullptr};
+    QStackedWidget* chatStack_{nullptr};
     QWidget* emptyQuickTasksBar_{nullptr};
+    QLabel* welcomeTitleLbl_{nullptr};
+    QLabel* welcomeSubLbl_{nullptr};
+    QLabel* welcomeTipLbl_{nullptr};
     QPushButton* emptyQuickTasksBtn_{nullptr};
     QPushButton* updateBannerBtn_{nullptr};
     QLabel* attachmentLabel_{nullptr};

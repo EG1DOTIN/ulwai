@@ -615,9 +615,24 @@ void MainWindow::applyZoom(int newSize, bool refreshFullStyle) {
         expandPromptBtn_->setIconSize(iconGlyphSz);
     }
     if (emptyQuickTasksBtn_) {
-        emptyQuickTasksBtn_->setIconSize(QSize(std::clamp(scalePx(16, clamped), 14, 22),
-                                               std::clamp(scalePx(16, clamped), 14, 22)));
-        emptyQuickTasksBtn_->setFixedHeight(std::clamp(scalePx(34, clamped), 28, 46));
+        emptyQuickTasksBtn_->setIconSize(QSize(std::clamp(scalePx(18, clamped), 15, 24),
+                                               std::clamp(scalePx(18, clamped), 15, 24)));
+        emptyQuickTasksBtn_->setFixedHeight(std::clamp(scalePx(38, clamped), 32, 50));
+        QFont btnFont = emptyQuickTasksBtn_->font();
+        btnFont.setPixelSize(scalePx(14, clamped));
+        emptyQuickTasksBtn_->setFont(btnFont);
+    }
+    if (welcomeTitleLbl_) {
+        welcomeTitleLbl_->setStyleSheet(QString("font-size: %1px; font-weight: 700; color: #f4f4f5; background: transparent; border: none;")
+                                            .arg(scalePx(24, clamped)));
+    }
+    if (welcomeSubLbl_) {
+        welcomeSubLbl_->setStyleSheet(QString("font-size: %1px; color: #a1a1aa; background: transparent; border: none;")
+                                          .arg(scalePx(14, clamped)));
+    }
+    if (welcomeTipLbl_) {
+        welcomeTipLbl_->setStyleSheet(QString("font-size: %1px; color: #71717a; background: transparent; border: none;")
+                                          .arg(std::max(10, scalePx(11, clamped))));
     }
     if (webSearchCheckBox_) {
         webSearchCheckBox_->setIconSize(iconGlyphSz);
@@ -887,29 +902,56 @@ void MainWindow::setupUi() {
                                      .arg(lines)
                                      .arg(lines > 1 ? "s" : ""), 3000);
     });
-    chatLayout->addWidget(chatView_, 1);
+    chatStack_ = new QStackedWidget(chatContainer);
 
-    // Centered Quick Tasks bar shown only in an empty New Chat session
-    emptyQuickTasksBar_ = new QWidget(chatContainer);
+    // Page 0: Centered empty-chat welcome hero with Quick Tasks pill right in the middle
+    emptyQuickTasksBar_ = new QWidget(chatStack_);
     emptyQuickTasksBar_->setObjectName("emptyQuickTasksBar");
-    auto* emptyBarLayout = new QHBoxLayout(emptyQuickTasksBar_);
-    emptyBarLayout->setContentsMargins(16, 4, 16, 6);
-    emptyBarLayout->addStretch();
+    emptyQuickTasksBar_->setStyleSheet("QWidget#emptyQuickTasksBar { background-color: #141417; }");
+    auto* heroLayout = new QVBoxLayout(emptyQuickTasksBar_);
+    heroLayout->setContentsMargins(24, 24, 24, 24);
+    heroLayout->setSpacing(12);
+    heroLayout->addStretch(2);
+
+    welcomeTitleLbl_ = new QLabel("How can I help you today?", emptyQuickTasksBar_);
+    welcomeTitleLbl_->setAlignment(Qt::AlignCenter);
+    heroLayout->addWidget(welcomeTitleLbl_);
+
+    welcomeSubLbl_ = new QLabel("ULWAI is an ultra-lightweight native C++20 AI assistant (~40–90 MB typical RAM).", emptyQuickTasksBar_);
+    welcomeSubLbl_->setAlignment(Qt::AlignCenter);
+    welcomeSubLbl_->setWordWrap(true);
+    heroLayout->addWidget(welcomeSubLbl_);
+
+    welcomeTipLbl_ = new QLabel("Tip: Use Ctrl + Mouse Scroll to zoom in/out.", emptyQuickTasksBar_);
+    welcomeTipLbl_->setAlignment(Qt::AlignCenter);
+    heroLayout->addWidget(welcomeTipLbl_);
+
+    heroLayout->addSpacing(12);
+
+    auto* emptyBarRow = new QHBoxLayout();
+    emptyBarRow->addStretch();
     emptyQuickTasksBtn_ = new QPushButton("Quick Tasks  ▾", emptyQuickTasksBar_);
     emptyQuickTasksBtn_->setObjectName("compactIconBtn");
     emptyQuickTasksBtn_->setIcon(makeVectorIcon(UiIconKind::Bolt, QColor("#10a37f"), 24));
-    emptyQuickTasksBtn_->setIconSize(QSize(16, 16));
+    emptyQuickTasksBtn_->setIconSize(QSize(18, 18));
+    emptyQuickTasksBtn_->setFixedHeight(38);
     emptyQuickTasksBtn_->setCursor(Qt::PointingHandCursor);
-    emptyQuickTasksBtn_->setToolTip("Pick an offline, read-only local task (0 tokens, <1 ms)");
+    emptyQuickTasksBtn_->setToolTip("Browse offline local tasks, AI Shell tasks, Python stdlib prompts, and 62 ready-made prompts");
     emptyQuickTasksBtn_->setStyleSheet(
-        "QPushButton { padding: 6px 16px; border: 1px solid #3f3f46; border-radius: 16px; background-color: #202026; color: #f4f4f5; font-weight: 600; }"
+        "QPushButton { padding: 6px 20px; border: 1px solid #3f3f46; border-radius: 19px; background-color: #202026; color: #f4f4f5; font-weight: 600; }"
         "QPushButton:hover { border-color: #10a37f; background-color: #27272a; }");
     connect(emptyQuickTasksBtn_, &QPushButton::clicked, this, [this]() {
         onQuickTasksMenuRequested(emptyQuickTasksBtn_);
     });
-    emptyBarLayout->addWidget(emptyQuickTasksBtn_);
-    emptyBarLayout->addStretch();
-    chatLayout->addWidget(emptyQuickTasksBar_);
+    emptyBarRow->addWidget(emptyQuickTasksBtn_);
+    emptyBarRow->addStretch();
+    heroLayout->addLayout(emptyBarRow);
+
+    heroLayout->addStretch(3);
+
+    chatStack_->addWidget(emptyQuickTasksBar_);
+    chatStack_->addWidget(chatView_);
+    chatLayout->addWidget(chatStack_, 1);
 
     // Keyboard Shortcuts for Font Zoom (Scales both left sidebar and right chat)
     auto* zoomInAct = new QAction(this);
@@ -1207,8 +1249,9 @@ void MainWindow::selectPromptMode(local::PromptTargetMode mode) {
 }
 
 void MainWindow::updateQuickTasksBarVisibility() {
-    if (!emptyQuickTasksBar_) return;
-    emptyQuickTasksBar_->setVisible(conversation_.currentSession().messages.empty());
+    if (!chatStack_) return;
+    const bool isEmpty = conversation_.currentSession().messages.empty();
+    chatStack_->setCurrentIndex(isEmpty ? 0 : 1);
 }
 
 void MainWindow::refreshActiveSessionView() {
