@@ -1,6 +1,7 @@
 /**
  * @file LocalQuerySolver.cpp
- * @brief Phase 1 LocalQuerySolver: Date/Time, Calendar, Pure C++ Utilities & Consent Catalog.
+ * @brief Cross-platform offline read-only local query solver, consent catalog, AI Shell tasks,
+ *        stdlib-only Python quick prompts, and ready-made AI prompt library.
  */
 
 #include "ulwai/LocalQuerySolver.hpp"

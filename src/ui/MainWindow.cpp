@@ -1263,20 +1263,22 @@ void MainWindow::refreshActiveSessionView() {
 void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
     QMenu menu(this);
     menu.setStyleSheet(QString::fromStdString(getDialogDarkStylesheet(config_.font_size)));
-    QAction* offlineHdr = menu.addAction("Offline Read-Only Tasks");
-    offlineHdr->setEnabled(false);
+
+    // 1. Offline Read-Only Tasks submenu
+    QMenu* offlineMenu = menu.addMenu("Offline Read-Only Tasks");
+    offlineMenu->setStyleSheet(menu.styleSheet());
 
     std::string_view lastCat;
     QMenu* currentSub = nullptr;
     for (const auto& spec : local::getPredefinedLocalTasks()) {
         if (spec.category != lastCat) {
             lastCat = spec.category;
-            currentSub = menu.addMenu(QString::fromUtf8(spec.category.data(), static_cast<int>(spec.category.size())));
+            currentSub = offlineMenu->addMenu(QString::fromUtf8(spec.category.data(), static_cast<int>(spec.category.size())));
             currentSub->setStyleSheet(menu.styleSheet());
         }
         const QString title = QString::fromUtf8(spec.label.data(), static_cast<int>(spec.label.size()));
         const auto id = spec.id;
-        QMenu* parentMenu = currentSub ? currentSub : &menu;
+        QMenu* parentMenu = currentSub ? currentSub : offlineMenu;
         if (spec.pickerKind != local::PathPickerKind::None) {
             QMenu* pathSub = parentMenu->addMenu(title);
             pathSub->setStyleSheet(menu.styleSheet());
@@ -1304,23 +1306,23 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         }
     }
 
-    menu.addSeparator();
-    QAction* shellHdr = menu.addAction("AI Shell Tasks (Confirm First)");
-    shellHdr->setEnabled(false);
+    // 2. AI Shell Tasks submenu
+    QMenu* shellRootMenu = menu.addMenu("AI Shell Tasks (Confirm First)");
+    shellRootMenu->setStyleSheet(menu.styleSheet());
 
     std::string_view lastShellCat;
     QMenu* shellSub = nullptr;
     for (const auto& task : local::getAiShellTasks()) {
         if (task.category != lastShellCat) {
             lastShellCat = task.category;
-            shellSub = menu.addMenu(QString::fromUtf8(task.category.data(), static_cast<int>(task.category.size())));
+            shellSub = shellRootMenu->addMenu(QString::fromUtf8(task.category.data(), static_cast<int>(task.category.size())));
             shellSub->setStyleSheet(menu.styleSheet());
         }
         const QString title = QString::fromUtf8(task.label.data(), static_cast<int>(task.label.size()));
         const QString tmpl = QString::fromUtf8(task.templatePrompt.data(), static_cast<int>(task.templatePrompt.size()));
         const QString hint = QString::fromUtf8(task.hint.data(), static_cast<int>(task.hint.size()));
         const bool needsInput = task.needsInput;
-        QAction* act = (shellSub ? shellSub : &menu)->addAction(title);
+        QAction* act = (shellSub ? shellSub : shellRootMenu)->addAction(title);
         act->setToolTip(hint + " — always asks permission before running");
         connect(act, &QAction::triggered, this, [this, tmpl, needsInput]() {
             if (modeShellRadio_) modeShellRadio_->setChecked(true);
@@ -1339,22 +1341,22 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         });
     }
 
-    menu.addSeparator();
-    QAction* pyHdr = menu.addAction("AI Python Prompts (Stdlib Only)");
-    pyHdr->setEnabled(false);
+    // 3. AI Python Prompts submenu
+    QMenu* pyRootMenu = menu.addMenu(QString("AI Python Prompts (%1, Stdlib Only)").arg(local::getAiPythonPrompts().size()));
+    pyRootMenu->setStyleSheet(menu.styleSheet());
 
     std::string_view lastPyCat;
     QMenu* pySub = nullptr;
     for (const auto& py : local::getAiPythonPrompts()) {
         if (py.category != lastPyCat) {
             lastPyCat = py.category;
-            pySub = menu.addMenu(QString::fromUtf8(py.category.data(), static_cast<int>(py.category.size())));
+            pySub = pyRootMenu->addMenu(QString::fromUtf8(py.category.data(), static_cast<int>(py.category.size())));
             pySub->setStyleSheet(menu.styleSheet());
         }
         const QString title = QString::fromUtf8(py.label.data(), static_cast<int>(py.label.size()));
         const QString tmpl = QString::fromUtf8(py.templatePrompt.data(), static_cast<int>(py.templatePrompt.size()));
         const QString hint = QString::fromUtf8(py.hint.data(), static_cast<int>(py.hint.size()));
-        QMenu* parentPy = pySub ? pySub : &menu;
+        QMenu* parentPy = pySub ? pySub : pyRootMenu;
 
         const auto targetMode = py.targetMode;
         const QString modeTag = (targetMode == local::PromptTargetMode::Code) ? "  [Code]" : "";
@@ -1396,16 +1398,16 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         }
     }
 
-    menu.addSeparator();
-    QAction* libHdr = menu.addAction(QString("Ready-Made AI Prompts (%1)").arg(local::getReadyMadeAiPrompts().size()));
-    libHdr->setEnabled(false);
+    // 4. Ready-Made AI Prompts submenu
+    QMenu* libRootMenu = menu.addMenu(QString("Ready-Made AI Prompts (%1)").arg(local::getReadyMadeAiPrompts().size()));
+    libRootMenu->setStyleSheet(menu.styleSheet());
 
     std::string_view lastLibCat;
     QMenu* libSub = nullptr;
     for (const auto& rp : local::getReadyMadeAiPrompts()) {
         if (rp.category != lastLibCat) {
             lastLibCat = rp.category;
-            libSub = menu.addMenu(QString::fromUtf8(rp.category.data(), static_cast<int>(rp.category.size())));
+            libSub = libRootMenu->addMenu(QString::fromUtf8(rp.category.data(), static_cast<int>(rp.category.size())));
             libSub->setStyleSheet(menu.styleSheet());
         }
         const auto targetMode = rp.targetMode;
@@ -1416,7 +1418,7 @@ void MainWindow::onQuickTasksMenuRequested(QWidget* anchor) {
         const QString title = QString::fromUtf8(rp.label.data(), static_cast<int>(rp.label.size())) + modeTag;
         const QString tmpl = QString::fromUtf8(rp.templatePrompt.data(), static_cast<int>(rp.templatePrompt.size()));
         const QString hint = QString::fromUtf8(rp.hint.data(), static_cast<int>(rp.hint.size()));
-        QAction* act = (libSub ? libSub : &menu)->addAction(title);
+        QAction* act = (libSub ? libSub : libRootMenu)->addAction(title);
         act->setToolTip(hint + " — switches to " + modeName);
         connect(act, &QAction::triggered, this, [this, tmpl, targetMode, modeName]() {
             selectPromptMode(targetMode);
